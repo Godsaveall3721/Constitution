@@ -51,3 +51,11 @@ int map_ring_contains(const MapPoint *ring, size_t count, MapPoint point)
     }
     return inside;
 }
+
+int map_area_contains(const MapPoint *points, const MapRing *rings, size_t count, MapPoint point)
+{
+    int inside = 0;
+    for (size_t i = 0; i < count; ++i)
+        inside ^= map_ring_contains(points + rings[i].first, rings[i].count, point);
+    return inside;
+}

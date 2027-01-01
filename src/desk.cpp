@@ -353,6 +353,10 @@ DistrictData readDistricts()
             qWarning("Missing district map point: %s", qPrintable(it.key()));
             data.valid = false;
         }
+        if (it.value()[1] == QStringLiteral("大区") && !data.boundaries.contains(it.key())) {
+            qWarning("Missing Republic region SVG boundary: %s", qPrintable(it.key()));
+            data.valid = false;
+        }
     }
     data.valid = data.valid && !data.basemap.isEmpty() && data.boundaries.contains("Malta_State");
     for (auto it = data.boundaries.cbegin(); it != data.boundaries.cend(); ++it) {
@@ -468,7 +472,7 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     mapLayout->addWidget(map, 1);
     const QStringList legends{
         QStringLiteral("蓝：加盟州 · 金：联邦直辖区 · 青：海外属地"),
-        QStringLiteral("蓝：理想国大区 · 点划线：区划范围示意"),
+        QStringLiteral("八色区域：理想国大区 · 边界来源 WFP"),
         QStringLiteral("紫：省 · 赭：广域市"),
         QStringLiteral("蓝：行政、统计或地理参考单元")
     };
@@ -483,7 +487,8 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     QObject::connect(layer, qOverload<int>(&QComboBox::currentIndexChanged), map,
         [map, legend, legends, boundaryHelp](int index) {
         map->setLayer(static_cast<DistrictMap::Layer>(index));
-        legend->setText(legends.value(index) + boundaryHelp);
+        legend->setText(legends.value(index) + (index == static_cast<int>(DistrictMap::Layer::Regions)
+            ? QStringLiteral(" · 金色虚线：当前选区") : boundaryHelp));
     });
     QObject::connect(zoomOut, &QPushButton::clicked, map, &DistrictMap::zoomOut);
     QObject::connect(zoomIn, &QPushButton::clicked, map, &DistrictMap::zoomIn);

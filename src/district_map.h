@@ -2,6 +2,7 @@
 
 #include "map_geometry.h"
 
+#include <QColor>
 #include <QMap>
 #include <QPainterPath>
 #include <QVector>
@@ -20,8 +21,10 @@ struct DistrictMapPoint {
 };
 
 struct DistrictBoundary {
-    QVector<QVector<MapPoint>> rings;
+    QVector<MapPoint> points;
+    QVector<MapRing> rings;
     QPainterPath outline;
+    QColor fill;
 };
 
 class DistrictMap : public QWidget {

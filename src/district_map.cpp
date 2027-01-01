@@ -1,4 +1,5 @@
 #include "district_map.h"
+#include "map_svg.h"
 
 #include <QAction>
 #include <QApplication>
@@ -14,6 +15,7 @@
 #include <QToolTip>
 #include <QTransform>
 #include <QWheelEvent>
+#include <QXmlStreamReader>
 
 #include <cmath>
 #include <utility>
@@ -41,6 +43,54 @@ MapPoint coordinates(const QPointF& point)
 QPointF pixelPoint(MapPoint point)
 {
     return QPointF(point.x, point.y);
+}
+
+void addRing(DistrictBoundary& shape, const MapPoint* points, size_t count)
+{
+    if (count < 3)
+        return;
+    QPolygonF polygon;
+    const auto start = static_cast<size_t>(shape.points.size());
+    for (size_t i = 0; i < count; ++i) {
+        shape.points.append(points[i]);
+        polygon.append(pixelPoint(points[i]));
+    }
+    shape.rings.append(MapRing{start, count});
+    shape.outline.addPolygon(polygon);
+    shape.outline.closeSubpath();
+}
+
+QMap<QString, DistrictBoundary> readRepublicRegionSvg()
+{
+    QFile file(":/constitution/data/republic_regions.svg");
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+
+    QXmlStreamReader svg(&file);
+    QMap<QString, DistrictBoundary> regions;
+    while (!svg.atEnd()) {
+        svg.readNext();
+        if (!svg.isStartElement() || svg.name() != QLatin1String("path"))
+            continue;
+        const auto attrs = svg.attributes();
+        const auto id = attrs.value(QLatin1String("id")).toString();
+        const auto path = attrs.value(QLatin1String("d")).toLatin1();
+        MapSvgShape decoded;
+        if (id.isEmpty() || regions.contains(id) || !map_svg_read_path(path.constData(), &decoded)) {
+            qWarning("Invalid Republic boundary SVG path: %s", qPrintable(id));
+            return {};
+        }
+        DistrictBoundary shape;
+        shape.outline.setFillRule(Qt::OddEvenFill);
+        shape.fill = QColor(attrs.value(QLatin1String("fill")).toString());
+        for (size_t i = 0; i < decoded.ring_count; ++i) {
+            const auto ring = decoded.rings[i];
+            addRing(shape, decoded.points + ring.first, ring.count);
+        }
+        map_svg_free_shape(&decoded);
+        regions.insert(id, std::move(shape));
+    }
+    return svg.hasError() ? QMap<QString, DistrictBoundary>{} : regions;
 }
 
 } // namespace
@@ -75,27 +125,24 @@ QMap<QString, DistrictBoundary> readDistrictBoundaries()
     if (!file.open(QIODevice::ReadOnly))
         return {};
 
-    QMap<QString, DistrictBoundary> boundaries;
+    auto boundaries = readRepublicRegionSvg();
     const auto shapes = QJsonDocument::fromJson(file.readAll()).object();
     for (auto it = shapes.constBegin(); it != shapes.constEnd(); ++it) {
+        if (boundaries.contains(it.key()))
+            continue;
         DistrictBoundary shape;
         shape.outline.setFillRule(Qt::OddEvenFill);
         for (const auto& ring : it.value().toArray()) {
             QVector<MapPoint> points;
-            QPolygonF polygon;
             for (const auto& entry : ring.toArray()) {
                 const auto point = entry.toArray();
                 if (point.size() == 2 && point[0].isDouble() && point[1].isDouble()) {
                     const MapPoint location{point[0].toDouble(), -point[1].toDouble()};
                     points.append(location);
-                    polygon.append(pixelPoint(location));
                 }
             }
-            if (points.size() >= 4) {
-                shape.rings.append(std::move(points));
-                shape.outline.addPolygon(polygon);
-                shape.outline.closeSubpath();
-            }
+            if (points.size() >= 4)
+                addRing(shape, points.constData(), static_cast<size_t>(points.size()));
         }
         if (!shape.outline.isEmpty())
             boundaries.insert(it.key(), std::move(shape));
@@ -278,10 +325,8 @@ const DistrictMapPoint* DistrictMap::boundaryAt(const QPointF& pixel) const
         const double area = bounds.width() * bounds.height();
         if ((found && area >= smallest) || !bounds.contains(pixelPoint(location)))
             continue;
-        bool inside = false;
-        for (const auto& ring : boundary->rings)
-            inside ^= map_ring_contains(ring.constData(), static_cast<size_t>(ring.size()), location) != 0;
-        if (inside) {
+        if (map_area_contains(boundary->points.constData(), boundary->rings.constData(),
+                              static_cast<size_t>(boundary->rings.size()), location)) {
             found = &point;
             smallest = area;
         }
@@ -301,7 +346,10 @@ void DistrictMap::paintEvent(QPaintEvent*)
         painter.drawLine(transform.map(QPointF(longitude, -90)), transform.map(QPointF(longitude, 90)));
     for (int latitude = -75; latitude <= 75; latitude += 15)
         painter.drawLine(transform.map(QPointF(-180, latitude)), transform.map(QPointF(180, latitude)));
-    painter.setPen(QPen(QColor("#acb9af"), 1));
+    if (layer_ == Layer::Regions)
+        painter.setPen(Qt::NoPen);
+    else
+        painter.setPen(QPen(QColor("#acb9af"), 1));
     painter.setBrush(QColor("#f4f2e9"));
     painter.drawPath(transform.map(land_));
 
@@ -314,23 +362,35 @@ void DistrictMap::paintEvent(QPaintEvent*)
                 painter.fillPath(transform.map(boundary->outline), QColor("#f4f2e9"));
         }
     }
-    for (const auto& point : points_) {
+    const auto drawBoundary = [&](const DistrictMapPoint& point, bool emphasized) {
         if (!onLayer(point))
-            continue;
+            return;
         const auto boundary = boundaries_.constFind(point.id);
         if (boundary == boundaries_.cend())
-            continue;
+            return;
         const auto pixels = transform.mapRect(boundary->outline.boundingRect());
         const bool active = point.id == selected_;
-        const bool hover = point.id == hovered_;
-        if (!pixels.intersects(rect()) || (!active && !hover && pixels.width() < 8 && pixels.height() < 8))
-            continue;
-        const auto color = active ? QColor("#9b651b") : hover ? QColor("#254d76") : QColor("#687f83");
-        const auto stroke = point.kind == DistrictMapPoint::Kind::Region ? Qt::DashDotLine : Qt::DashLine;
-        painter.setPen(QPen(color, active ? 2.3 : 1.15, stroke));
-        painter.setBrush(active ? QBrush(QColor(236, 179, 70, 42))
-                                : hover ? QBrush(QColor(69, 123, 174, 33)) : QBrush(Qt::NoBrush));
+        if (!pixels.intersects(rect()) || (!emphasized && !boundary->fill.isValid()
+                                           && pixels.width() < 8 && pixels.height() < 8))
+            return;
+
+        if (emphasized) {
+            const auto color = active ? QColor("#9b651b") : QColor("#254d76");
+            painter.setPen(QPen(color, active ? 2.3 : 1.5, Qt::DashLine));
+            const auto tint = active ? QColor(236, 179, 70, 48) : QColor(69, 123, 174, 33);
+            painter.setBrush(tint);
+        } else {
+            painter.setPen(QPen(QColor("#687f83"), 1.0,
+                                boundary->fill.isValid() ? Qt::SolidLine : Qt::DashLine));
+            painter.setBrush(boundary->fill.isValid() ? QBrush(boundary->fill) : QBrush(Qt::NoBrush));
+        }
         painter.drawPath(transform.map(boundary->outline));
+    };
+    for (const auto& point : points_)
+        drawBoundary(point, false);
+    for (const auto& point : points_) {
+        if (point.id == selected_ || point.id == hovered_)
+            drawBoundary(point, true);
     }
 
     QString activeLabel;

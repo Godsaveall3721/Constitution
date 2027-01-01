@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(constitution_rules src/rules.cpp src/campaign.cpp)
 target_include_directories(constitution_rules PUBLIC src)
-add_library(constitution_map_geometry src/map_geometry.c)
+add_library(constitution_map_geometry src/map_geometry.c src/map_svg.c)
 target_include_directories(constitution_map_geometry PUBLIC src)
 
 include(CTest)
@@ -44,6 +44,7 @@ if(CONSTITUTION_BUILD_GUI)
     file(GLOB_RECURSE symbol_assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "assets/*.png")
     list(APPEND district_tables README.md "${federal_data}/nation.csv" "${republic_data}/nation.csv"
         data/procedures.json data/map_land.json data/district_map_points.csv data/district_map_boundaries.json
+        data/republic_regions.svg
         "${federal_data}/reference_points.csv" "assets/heraldry-guidelines.md")
     list(APPEND district_tables ${reference_tables} ${symbol_assets})
     set(resources "<RCC><qresource prefix=\"/constitution\">\n")
