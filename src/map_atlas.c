@@ -1,0 +1,64 @@
+#include "map_atlas.h"
+
+static int intersects(MapBounds a, MapBounds b)
+{
+    return a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top;
+}
+
+static MapAtlasStyle base_style(const MapAtlasFeature *feature)
+{
+    if (feature->role == MAP_ATLAS_LAND)
+        return (MapAtlasStyle){0xfff4f2e9u, 0, 0, 0};
+    if (feature->role == MAP_ATLAS_ADMIN1_LINES)
+        return (MapAtlasStyle){0, 0xa5aab6b9u, 0.48, 0};
+    if (feature->role == MAP_ATLAS_COUNTRY_LINES)
+        return (MapAtlasStyle){0, 0xffa4b1b5u, 0.65, 0};
+    if (feature->schematic)
+        return (MapAtlasStyle){feature->color, 0xff7a6985u, 0.95, 1};
+    return (MapAtlasStyle){feature->color, 0xc0586e78u, 0.65, 0};
+}
+
+void map_atlas_render(const MapAtlasFeature *features, size_t count, MapBounds viewport,
+                      MapAtlasDrawPath draw, void *user)
+{
+    for (MapAtlasRole role = MAP_ATLAS_LAND; role <= MAP_ATLAS_DISTRICT; ++role) {
+        for (size_t i = 0; i < count; ++i) {
+            const MapAtlasFeature *feature = &features[i];
+            if (feature->role == role && feature->visible && intersects(feature->bounds, viewport))
+                draw(i, base_style(feature), user);
+        }
+    }
+    for (MapAtlasFocus focus = MAP_ATLAS_HOVERED; focus <= MAP_ATLAS_SELECTED; ++focus) {
+        const MapAtlasStyle emphasis = focus == MAP_ATLAS_SELECTED
+            ? (MapAtlasStyle){0x35f0bd62u, 0xff9a610du, 1.7, 1}
+            : (MapAtlasStyle){0x269ab6deu, 0xff234b76u, 1.65, 0};
+        for (size_t i = 0; i < count; ++i) {
+            const MapAtlasFeature *feature = &features[i];
+            if (feature->focus == focus && feature->visible && intersects(feature->bounds, viewport))
+                draw(i, emphasis, user);
+        }
+    }
+}
+
+double map_atlas_edge_distance(const MapPoint *points, const MapRing *rings, size_t count,
+                               MapPoint query, double maximum_squared)
+{
+    double closest = maximum_squared;
+    for (size_t i = 0; i < count; ++i) {
+        const MapPoint *ring = points + rings[i].first;
+        if (rings[i].count < 2)
+            continue;
+        for (size_t current = 0, prior = rings[i].count - 1; current < rings[i].count; prior = current++) {
+            const MapPoint a = ring[prior], b = ring[current];
+            const double dx = b.x - a.x, dy = b.y - a.y;
+            const double length = dx * dx + dy * dy;
+            const double position = length ? ((query.x - a.x) * dx + (query.y - a.y) * dy) / length : 0;
+            const double ratio = position < 0 ? 0 : (position > 1 ? 1 : position);
+            const MapPoint on_line = {a.x + ratio * dx, a.y + ratio * dy};
+            const double distance = map_distance_squared(query, on_line);
+            if (distance < closest)
+                closest = distance;
+        }
+    }
+    return closest;
+}

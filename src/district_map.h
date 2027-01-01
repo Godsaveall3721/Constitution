@@ -10,12 +10,12 @@
 
 #include <functional>
 
-struct DistrictMapPoint {
-    enum class Kind { Member, FederalDistrict, Territory, Region, Province, City, Reference };
+struct DistrictMapArea {
+    enum class Kind { FederalGroup, Member, FederalDistrict, Territory, Region, Province, City, Reference };
 
     QString id;
     QString name;
-    QPointF position;
+    QPointF center;
     Kind kind;
     QString parent;
 };
@@ -25,6 +25,20 @@ struct DistrictBoundary {
     QVector<MapRing> rings;
     QPainterPath outline;
     QColor fill;
+    QString reference;
+};
+
+struct DistrictBasemapPart {
+    QPainterPath land;
+    QPainterPath subdivisions;
+    QPainterPath borders;
+};
+
+using DistrictBasemap = QMap<QString, DistrictBasemapPart>;
+
+struct DistrictHierarchyEntry {
+    QString parent;
+    QString kind;
 };
 
 class DistrictMap : public QWidget {
@@ -32,9 +46,9 @@ public:
     enum class Layer { Federal, Regions, Local, Reference };
     using Select = std::function<void(const QString&)>;
 
-    DistrictMap(const QPainterPath& land, QMap<QString, DistrictBoundary> boundaries,
-                QVector<DistrictMapPoint> points, Select select);
-    static Layer layerFor(DistrictMapPoint::Kind kind);
+    DistrictMap(DistrictBasemap basemap, QMap<QString, DistrictBoundary> boundaries,
+                QVector<DistrictMapArea> areas, Select select);
+    static Layer layerFor(DistrictMapArea::Kind kind);
     void setLayer(Layer layer);
     void setSelected(const QString& id);
     void resetView();
@@ -51,24 +65,17 @@ protected:
     bool event(QEvent* event) override;
 
 private:
-    struct Marker {
-        QPointF pixel;
-        QVector<const DistrictMapPoint*> districts;
-    };
-
     QRectF viewBounds() const;
     MapTransform mapTransform() const;
-    bool onLayer(const DistrictMapPoint& point) const;
-    QVector<Marker> visibleMarkers() const;
-    Marker markerAt(const QPointF& pixel) const;
-    const DistrictMapPoint* boundaryAt(const QPointF& pixel) const;
+    bool onLayer(const DistrictMapArea& area) const;
+    const DistrictMapArea* boundaryAt(const QPointF& pixel) const;
     void fitBounds(const QRectF& bounds);
     void zoomAt(double factor, const QPointF& pixel);
     void moveCenter(const QPointF& point);
 
-    QPainterPath land_;
+    DistrictBasemap basemap_;
     QMap<QString, DistrictBoundary> boundaries_;
-    QVector<DistrictMapPoint> points_;
+    QVector<DistrictMapArea> areas_;
     Select select_;
     Layer layer_ = Layer::Federal;
     QString selected_;
@@ -81,5 +88,5 @@ private:
     bool dragging_ = false;
 };
 
-QPainterPath readDistrictBasemap();
-QMap<QString, DistrictBoundary> readDistrictBoundaries();
+bool readDistrictAtlas(DistrictBasemap& basemap, QMap<QString, DistrictBoundary>& boundaries,
+                       QMap<QString, DistrictHierarchyEntry>& hierarchy);

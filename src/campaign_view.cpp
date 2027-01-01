@@ -250,7 +250,7 @@ QWidget* CampaignViews::overview(bool federal)
         addInfo(QStringLiteral("加盟州"), members_.join(QStringLiteral("、")));
     } else {
         addInfo(QStringLiteral("地位"), QStringLiteral("联邦同盟加盟州；州内实行单一制。"));
-        addInfo(QStringLiteral("区划"), QStringLiteral("8 大区 · 86 省 · 40 广域市。省区为辅助行政区，县为选区。"));
+        addInfo(QStringLiteral("区划"), QStringLiteral("8 大区 · 85 个列名省 · 42 广域市。模拟另设巴黎省。省区为辅助行政区，县为选区。"));
         addInfo(QStringLiteral("行政"), QStringLiteral("总统六年一届，可连任一届。由本届国民授权方式决定行政首长及组阁模式。"));
         addInfo(QStringLiteral("立法与司法"), QStringLiteral("众议院与参议院组成州议会；宪法法院、最高法院与各级法院行使州司法权。"));
     }

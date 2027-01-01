@@ -15,6 +15,7 @@ typedef struct {
 typedef struct {
     size_t first;
     size_t count;
+    int closed;
 } MapRing;
 
 typedef struct {
@@ -30,7 +31,6 @@ MapPoint map_unproject(MapTransform transform, MapPoint pixel);
 double map_distance_squared(MapPoint first, MapPoint second);
 int map_ring_contains(const MapPoint *ring, size_t count, MapPoint point);
 int map_area_contains(const MapPoint *points, const MapRing *rings, size_t count, MapPoint point);
-
 #ifdef __cplusplus
 }
 #endif

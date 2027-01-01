@@ -1,7 +1,47 @@
 #include "map_geometry.h"
+#include "map_atlas.h"
 #include "map_svg.h"
 
 #include <stdio.h>
+#include <string.h>
+
+struct SvgLog {
+    int paths;
+    int districts;
+};
+
+static int visit_svg(const MapSvgNode *node, const MapSvgShape *shape, void *user)
+{
+    struct SvgLog *log = user;
+    ++log->paths;
+    return strcmp(node->id, "unit") == 0 && strcmp(node->parent->id, "country") == 0
+        && strcmp(node->country, "EX") == 0 && strcmp(node->areas, "Region Province") == 0
+        && strcmp(node->district, "Commune") == 0 && node->layer == MAP_SVG_SUBDIVISION
+        && shape->ring_count == 2 && shape->rings[0].closed && !shape->rings[1].closed
+        && shape->rings[0].count > 4
+        && map_distance_squared(shape->points[0], (MapPoint){-160, -145}) < .00001;
+}
+
+static int visit_district(const char *id, const char *parent, const char *kind, void *user)
+{
+    struct SvgLog *log = user;
+    ++log->districts;
+    if (log->districts == 1)
+        return strcmp(id, "Union") == 0 && !*parent && strcmp(kind, "federal") == 0;
+    return strcmp(id, "Commune") == 0 && strcmp(parent, "Union") == 0 && strcmp(kind, "local") == 0;
+}
+
+struct DrawLog {
+    size_t count;
+    size_t order[8];
+};
+
+static void log_path(size_t feature, MapAtlasStyle style, void *user)
+{
+    struct DrawLog *log = user;
+    if (style.fill || style.stroke)
+        log->order[log->count++] = feature;
+}
 
 int main(void)
 {
@@ -29,6 +69,37 @@ int main(void)
     if (!correct || map_svg_read_path("M0 0 L2 0 L0 2 M3 3", &shape)) {
         map_svg_free_shape(&shape);
         fputs("SVG outline decoding or cutout detection failed.\n", stderr);
+        return 1;
+    }
+    const char svg[] = "<svg viewBox='0 0 360 300'><defs><path d='ignored'/></defs>"
+        "<g id='country' data-map-country='EX' data-map-level='subdivision' data-map-areas='Region Province' "
+        "transform='translate(20,5)'><path id='unit' data-map-district='Commune' "
+        "d='M0 0 C1 5 3 5 4 0 s2 -3 4 0 q3 4 5 2 t4 2 A2 1 0 0 1 19 4 L0 4Z m0 5h2'/>"
+        "</g><metadata xmlns:fu='urn:test'><fu:district id='Union' kind='federal'>"
+        "<fu:district id='Commune' kind='local'/></fu:district></metadata></svg>";
+    struct SvgLog seen = {0, 0};
+    if (!map_svg_read_document(svg, sizeof(svg) - 1, visit_svg, visit_district, &seen)
+        || seen.paths != 1 || seen.districts != 2) {
+        fputs("C document reader failed to load a transformed path or nested district.\n", stderr);
+        return 1;
+    }
+    const MapBounds visible = {-1, -1, 5, 5};
+    const MapAtlasFeature features[] = {
+        {visible, MAP_ATLAS_DISTRICT, MAP_ATLAS_SELECTED, 0xffeeddccu, 1, 1},
+        {visible, MAP_ATLAS_COUNTRY_LINES, MAP_ATLAS_NORMAL, 0, 1, 0},
+        {visible, MAP_ATLAS_LAND, MAP_ATLAS_NORMAL, 0, 1, 0},
+        {visible, MAP_ATLAS_AGGREGATE, MAP_ATLAS_SELECTED, 0, 1, 0},
+        {{9, 9, 11, 11}, MAP_ATLAS_DISTRICT, MAP_ATLAS_NORMAL, 0xffeeddccu, 1, 0},
+        {visible, MAP_ATLAS_ADMIN1_LINES, MAP_ATLAS_NORMAL, 0, 1, 0}
+    };
+    struct DrawLog log = {0, {0}};
+    const size_t expected[] = {2, 5, 1, 0, 0, 3};
+    const MapRing test_ring = {0, 6, 1};
+    map_atlas_render(features, 6, visible, log_path, &log);
+    if (log.count != sizeof(expected) / sizeof(expected[0])
+        || memcmp(log.order, expected, sizeof(expected)) != 0
+        || map_atlas_edge_distance(ring, &test_ring, 1, (MapPoint){2, -1}, 10) != 1) {
+        fputs("Atlas layer order, clipping or boundary hit distance failed.\n", stderr);
         return 1;
     }
     return 0;
