@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QImage>
 #include <QImageReader>
 #include <QLabel>
 #include <QListWidget>
@@ -19,7 +20,9 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <array>
+#include <iterator>
 
 namespace {
 
@@ -55,6 +58,33 @@ QString resourcePath(Symbol symbol)
     return QStringLiteral(":/constitution/assets/") + entry(symbol).relativePath;
 }
 
+QPixmap visibleArtwork(const QPixmap& artwork)
+{
+    if (!artwork.hasAlphaChannel())
+        return artwork;
+
+    const auto image = artwork.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    int left = image.width();
+    int right = -1;
+    int top = image.height();
+    int bottom = -1;
+    const auto visible = [](QRgb pixel) { return qAlpha(pixel) != 0; };
+    for (int y = 0; y < image.height(); ++y) {
+        const auto* first = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        const auto* end = first + image.width();
+        const auto* start = std::find_if(first, end, visible);
+        if (start == end)
+            continue;
+        const auto last = std::find_if(std::make_reverse_iterator(end), std::make_reverse_iterator(start), visible);
+        left = std::min(left, static_cast<int>(start - first));
+        right = std::max(right, static_cast<int>(last.base() - first) - 1);
+        top = std::min(top, y);
+        bottom = y;
+    }
+    const QRect bounds(QPoint(left, top), QPoint(right, bottom));
+    return bounds.isEmpty() || bounds == image.rect() ? artwork : artwork.copy(bounds);
+}
+
 QToolButton* symbolCard(const QPixmap& thumbnail, const QString& title, QWidget* parent = nullptr)
 {
     auto* button = new QToolButton(parent);
@@ -84,6 +114,7 @@ public:
     void setImage(const QPixmap& pixmap, const QString& name)
     {
         pixmap_ = pixmap;
+        visiblePixmap_ = visibleArtwork(pixmap);
         image_->setAccessibleName(name);
         updateImage();
     }
@@ -115,12 +146,13 @@ private:
         const auto size = viewport()->size() - QSize(16, 16);
         if (!original_ && size.isEmpty())
             return;
-        image_->setPixmap(original_ ? pixmap_ : pixmap_.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        image_->setPixmap(original_ ? pixmap_ : visiblePixmap_.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
         image_->resize(image_->sizeHint());
     }
 
     QLabel* image_;
     QPixmap pixmap_;
+    QPixmap visiblePixmap_;
     bool original_ = false;
 };
 
@@ -129,13 +161,14 @@ bool isFederalSymbol(Symbol symbol)
     return entry(symbol).federal;
 }
 
+QPixmap artworkThumbnail(const QPixmap& artwork, const QSize& size)
+{
+    return visibleArtwork(artwork).scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
 QPixmap symbolThumbnail(Symbol symbol, const QSize& size)
 {
-    QImageReader reader(resourcePath(symbol));
-    const auto native = reader.size();
-    if (!native.isEmpty())
-        reader.setScaledSize(native.scaled(size, Qt::KeepAspectRatio));
-    return QPixmap::fromImage(reader.read());
+    return artworkThumbnail(QPixmap(resourcePath(symbol)), size);
 }
 
 QWidget* symbolPreviews(std::initializer_list<Symbol> symbols, const OpenSymbol& open)
@@ -154,7 +187,7 @@ QWidget* symbolPreviews(std::initializer_list<Symbol> symbols, const OpenSymbol&
 
 QWidget* flagPreviewCard(const QPixmap& image, const QString& title)
 {
-    auto* button = symbolCard(image.scaled(192, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation), title);
+    auto* button = symbolCard(artworkThumbnail(image, QSize(192, 96)), title);
     QObject::connect(button, &QToolButton::clicked, button, [=] {
         auto* dialog = new QDialog(button);
         dialog->setAttribute(Qt::WA_DeleteOnClose);

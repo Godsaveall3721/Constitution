@@ -64,16 +64,19 @@ void paintTriangle(const Vertex& a, const Vertex& b, const Vertex& c,
             const float z = wa * a.depth + wb * b.depth + wc * c.depth;
             if (z <= depths[x])
                 continue;
-            depths[x] = z;
 
             const float u = std::clamp(wa * a.u + wb * b.u + wc * c.u, 0.0f, 1.0f);
             const float v = std::clamp(wa * a.v + wb * b.v + wc * c.v, 0.0f, 1.0f);
             const auto* texels = reinterpret_cast<const QRgb*>(
                 texture.constScanLine(static_cast<int>(v * (texture.height() - 1) + 0.5f)));
             const QRgb texel = texels[static_cast<int>(u * (texture.width() - 1) + 0.5f)];
+            const int alpha = qAlpha(texel);
+            if (alpha == 0)
+                continue;
+            depths[x] = z;
+
             const float light = wa * a.light + wb * b.light + wc * c.light;
             const float sheen = wa * a.sheen + wb * b.sheen + wc * c.sheen;
-            const int alpha = qAlpha(texel);
             const auto shade = [light, sheen, alpha](int channel) {
                 const float lit = channel * light;
                 return std::clamp(static_cast<int>(lit + (alpha - lit) * sheen + 0.5f), 0, alpha);

@@ -1767,7 +1767,7 @@ Desk::Desk()
         const auto basename = QString(directory).replace('_', '-');
         const QPixmap flagImage(QString(resource) + "assets/" + directory + '/' + basename + "-flag.png");
         const auto seat = displayValue(reference.value(1));
-        const int stateBanner = stateBanners->addWidget(flag(flagImage.scaled(312, 208, Qt::KeepAspectRatio, Qt::SmoothTransformation),
+        const int stateBanner = stateBanners->addWidget(flag(artworkThumbnail(flagImage, QSize(312, 208)),
             name, QStringLiteral("加盟州 · 驻地 %1").arg(seat)));
         if (!flagImage.isNull())
             details->addWidget(flagPreviewCard(flagImage, name + QStringLiteral("州旗")), 0, Qt::AlignLeft);

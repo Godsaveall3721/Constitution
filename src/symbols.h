@@ -27,6 +27,7 @@ enum class Symbol {
 using OpenSymbol = std::function<void(Symbol)>;
 
 bool isFederalSymbol(Symbol symbol);
+QPixmap artworkThumbnail(const QPixmap& artwork, const QSize& size);
 QPixmap symbolThumbnail(Symbol symbol, const QSize& size);
 QWidget* symbolPreviews(std::initializer_list<Symbol> symbols, const OpenSymbol& open);
 QWidget* flagPreviewCard(const QPixmap& image, const QString& title);
