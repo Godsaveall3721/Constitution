@@ -29,15 +29,13 @@ struct DistrictBoundary {
     QPainterPath outline;
     QColor fill;
     QString reference;
-    bool completeChildCoverage = false;
-    QVector<QPainterPath> sourcePieces;
+    bool schematic = false;
 };
 
 struct DistrictBasemapPart {
     QVector<QPainterPath> land;
     QPainterPath subdivisions;
     QPainterPath borders;
-    bool recomposeBorders = false;
 };
 
 using DistrictBasemap = QMap<QString, DistrictBasemapPart>;
@@ -45,6 +43,7 @@ using DistrictBasemap = QMap<QString, DistrictBasemapPart>;
 struct DistrictHierarchyEntry {
     QString parent;
     QString kind;
+    QString name;
 };
 
 class DistrictMap : public QWidget {

@@ -17,7 +17,8 @@ typedef struct {
 typedef enum {
     MAP_SVG_LAND,
     MAP_SVG_SUBDIVISION,
-    MAP_SVG_OUTLINE
+    MAP_SVG_OUTLINE,
+    MAP_SVG_DISTRICT
 } MapSvgLayer;
 
 /* Each node reflects the SVG tree. strings and paths are borrowed during the callback. */
@@ -25,17 +26,16 @@ typedef struct MapSvgNode {
     const struct MapSvgNode *parent;
     const char *id;
     const char *label;
-    const char *level;
     const char *country;
-    const char *areas;
     const char *district;
     const char *reference;
+    const char *source;
     MapSvgLayer layer;
-    int recompose_country_border;
+    const char *color;
 } MapSvgNode;
 
 typedef int (*MapSvgPathVisitor)(const MapSvgNode *node, const MapSvgShape *shape, void *user);
-typedef int (*MapSvgDistrictVisitor)(const char *id, const char *parent_id, const char *kind, void *user);
+typedef int (*MapSvgDistrictVisitor)(const char *id, const char *parent_id, const char *kind, const char *label, void *user);
 
 /* Decodes polygon paths and flattens curves. The document reader also handles open outlines. */
 int map_svg_read_path(const char *path, MapSvgShape *shape);

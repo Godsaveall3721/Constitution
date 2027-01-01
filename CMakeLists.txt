@@ -48,7 +48,7 @@ if(CONSTITUTION_BUILD_GUI)
         "${federal_data}/reference_districts.csv" "${federal_data}/profile.csv")
     file(GLOB_RECURSE symbol_assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "assets/*.png")
     list(APPEND district_tables README.md "${federal_data}/nation.csv" "${republic_data}/nation.csv"
-        data/procedures.json data/district_map_points.csv
+        data/procedures.json
         data/world_administrative_reference.svg
         "${federal_data}/reference_points.csv" "${federal_data}/legislature_seats.csv" "assets/heraldry-guidelines.md")
     list(APPEND district_tables ${reference_tables} ${symbol_assets})
@@ -59,7 +59,7 @@ if(CONSTITUTION_BUILD_GUI)
     string(APPEND resources "</qresource></RCC>\n")
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/constitution_data.qrc" CONTENT "${resources}" @ONLY)
 
-    add_executable(Constitution src/main.cpp src/desk.cpp src/campaign_view.cpp src/symbols.cpp src/district_map.cpp src/district_partition.cpp src/map_tiles.cpp
+    add_executable(Constitution src/main.cpp src/desk.cpp src/campaign_view.cpp src/symbols.cpp src/district_map.cpp src/map_tiles.cpp
         "${CMAKE_CURRENT_BINARY_DIR}/constitution_data.qrc")
     target_link_libraries(Constitution PRIVATE Qt${QT_VERSION_MAJOR}::Widgets constitution_rules constitution_map_geometry)
     if(BUILD_TESTING)
