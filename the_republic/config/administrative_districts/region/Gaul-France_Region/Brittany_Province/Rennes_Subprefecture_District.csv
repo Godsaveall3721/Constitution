@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+雷恩副公社 (Rennes_Subprefecture_Commune),公社,副省会,雷恩副（配置推定）,500000,雷恩副省区 (Rennes_Subprefecture_District)
+雷恩公社 (Rennes_Commune),公社,-,雷恩（配置推定）,1100000,雷恩副省区 (Rennes_Subprefecture_District)
+1号公社 (Rennes_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,雷恩副省区 (Rennes_Subprefecture_District)

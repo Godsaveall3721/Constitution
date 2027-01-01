@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+科克副公社 (Cork_Subprefecture_Commune),公社,副省会,科克副（配置推定）,500000,科克副省区 (Cork_Subprefecture_District)
+科克公社 (Cork_Commune),公社,-,科克（配置推定）,600000,科克副省区 (Cork_Subprefecture_District)
+1号公社 (Cork_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,科克副省区 (Cork_Subprefecture_District)

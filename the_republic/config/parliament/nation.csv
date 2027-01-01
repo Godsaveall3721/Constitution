@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+理想国国家议会 (The_Republic_National_Parliament),国家议会,-,-,550000000,-
+参议院 (The_Republic_Senate),参议院,-,-,550000000,理想国国家议会 (The_Republic_National_Parliament)
+众议院 (The_Republic_House_of_Representatives),众议院,-,-,550000000,理想国国家议会 (The_Republic_National_Parliament)

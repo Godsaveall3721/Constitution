@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+塞瓦斯托波尔副公社 (Sevastopol_Subprefecture_Commune),公社,副省会,塞瓦斯托波尔副（配置推定）,500000,塞瓦斯托波尔副省区 (Sevastopol_Subprefecture_District)
+塞瓦斯托波尔公社 (Sevastopol_Commune),公社,-,塞瓦斯托波尔（配置推定）,500000,塞瓦斯托波尔副省区 (Sevastopol_Subprefecture_District)
+1号公社 (Sevastopol_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,塞瓦斯托波尔副省区 (Sevastopol_Subprefecture_District)

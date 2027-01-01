@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+埃武拉副公社 (Evora_Subprefecture_Commune),公社,副省会,埃武拉副（配置推定）,500000,埃武拉副省区 (Evora_Subprefecture_District)
+埃武拉公社 (Evora_Commune),公社,-,埃武拉（配置推定）,600000,埃武拉副省区 (Evora_Subprefecture_District)
+1号公社 (Evora_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,埃武拉副省区 (Evora_Subprefecture_District)

@@ -1,0 +1,10 @@
+# name,kind,label,seat_name,population,parent
+理想国 (The_Republic_State),加盟州,联邦核心州,雅典,550000000,联邦同盟 (Federal_Union)
+马耳他 (Malta_State),加盟州,-,-,-,联邦同盟 (Federal_Union)
+塞浦路斯 (Cyprus_State),加盟州,-,-,-,联邦同盟 (Federal_Union)
+格陵兰 (Greenland_State),加盟州,-,-,-,联邦同盟 (Federal_Union)
+冰岛 (Iceland_State),加盟州,-,-,-,联邦同盟 (Federal_Union)
+圣皮埃尔和密克隆 (Saint_Pierre_and_Miquelon_State),加盟州,-,-,-,联邦同盟 (Federal_Union)
+斯瓦尔巴群岛 (Svalbard_State),加盟州,-,-,-,联邦同盟 (Federal_Union)
+扬马延岛 (Jan_Mayen_State),加盟州,-,-,-,联邦同盟 (Federal_Union)
+法属圭亚那 (French_Guiana_State),加盟州,-,-,-,联邦同盟 (Federal_Union)

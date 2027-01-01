@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+尼斯副公社 (Nice_Subprefecture_Commune),公社,副省会,尼斯副（配置推定）,500000,尼斯副省区 (Nice_Subprefecture_District)
+尼斯公社 (Nice_Commune),公社,-,尼斯（配置推定）,1000000,尼斯副省区 (Nice_Subprefecture_District)
+1号公社 (Nice_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,尼斯副省区 (Nice_Subprefecture_District)

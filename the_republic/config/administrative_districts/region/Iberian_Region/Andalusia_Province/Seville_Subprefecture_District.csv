@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+塞维利亚副公社 (Seville_Subprefecture_Commune),公社,副省会,塞维利亚副（配置推定）,500000,塞维利亚副省区 (Seville_Subprefecture_District)
+塞维利亚公社 (Seville_Commune),公社,-,塞维利亚（配置推定）,1400000,塞维利亚副省区 (Seville_Subprefecture_District)
+1号公社 (Seville_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,塞维利亚副省区 (Seville_Subprefecture_District)

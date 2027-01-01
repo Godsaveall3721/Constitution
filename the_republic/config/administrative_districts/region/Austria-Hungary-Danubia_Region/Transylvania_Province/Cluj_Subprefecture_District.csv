@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+克卢日副公社 (Cluj_Subprefecture_Commune),公社,副省会,克卢日副（配置推定）,500000,克卢日副省区 (Cluj_Subprefecture_District)
+克卢日公社 (Cluj_Commune),公社,-,克卢日（配置推定）,1000000,克卢日副省区 (Cluj_Subprefecture_District)
+1号公社 (Cluj_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,克卢日副省区 (Cluj_Subprefecture_District)

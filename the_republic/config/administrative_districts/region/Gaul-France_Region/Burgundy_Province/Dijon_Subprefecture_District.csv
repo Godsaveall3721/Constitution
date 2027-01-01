@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+第戎副公社 (Dijon_Subprefecture_Commune),公社,副省会,第戎副（配置推定）,500000,第戎副省区 (Dijon_Subprefecture_District)
+第戎公社 (Dijon_Commune),公社,-,第戎（配置推定）,800000,第戎副省区 (Dijon_Subprefecture_District)
+1号公社 (Dijon_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,第戎副省区 (Dijon_Subprefecture_District)

@@ -1,0 +1,9 @@
+# name,kind,appointing_body,selection_method,term_years,basis_unit
+联邦总统 (Federal_Union_Federal_President),国家行政职位,理想国总统,由理想国总统兼任；任期与继承顺位沿用理想国总统,6,Federal_Union
+联邦理事会主席 (Federal_Union_Federal_Council_Chair),联邦理事会职位,各州行政首长轮值,按各州人口顺序每年轮值；理想国由总理行使职权,1,Federal_Union_Federal_Council
+联邦国会议员 (Federal_Union_Federal_Congress_Member),议会职位,加盟州州议会新届议员,联邦改选后由新届州议员兼任；州议会提前改选不影响当届联邦身份,4,Federal_Union_Federal_Congress
+联邦行政部长 (Federal_Union_Federal_Minister),国家行政职位,联邦总统、联邦国会,联邦总统任命；经联邦国会过半数同意,-,Federal_Union
+联邦驻外大使 (Federal_Union_Ambassador),外交职位,联邦总统,联邦总统直接任命,-,Federal_Union
+联邦最高法院大法官 (Federal_Union_Supreme_Court_Justice),司法职位,联邦国会、联邦理事会、联邦总统,两机构各选举半数；各须全体成员三分之二以上通过；联邦总统正式任命,-,Federal_Union_Supreme_Court
+各加盟州相关部级理事代表 (Federal_Union_State_Minister_Council_Representative),联邦理事会职位,各加盟州,依议题由主管部级官员出席并代表该州表决,-,Federal_Union_Federal_Council
+联邦执行代表 (Federal_Union_Executive_Representative),联邦执行职位,联邦总统,联邦强制权依法启动后由总统直接委派,-,Federal_Union

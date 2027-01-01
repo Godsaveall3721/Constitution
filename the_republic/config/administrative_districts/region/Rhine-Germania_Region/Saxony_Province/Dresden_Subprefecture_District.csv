@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+德累斯顿副公社 (Dresden_Subprefecture_Commune),公社,副省会,德累斯顿副（配置推定）,500000,德累斯顿副省区 (Dresden_Subprefecture_District)
+德累斯顿公社 (Dresden_Commune),公社,-,德累斯顿（配置推定）,1000000,德累斯顿副省区 (Dresden_Subprefecture_District)
+1号公社 (Dresden_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,德累斯顿副省区 (Dresden_Subprefecture_District)

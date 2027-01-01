@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+法兰克福公社 (Frankfurt_Commune),公社,中心城市,法兰克福（配置推定）,1000000,法兰克福广域市 (Frankfurt_Metropolitan_City)
+1号公社 (Frankfurt_Metropolitan_City_1_Commune),公社,编号样本；名称与边界待核,-,500000,法兰克福广域市 (Frankfurt_Metropolitan_City)
+2号公社 (Frankfurt_Metropolitan_City_2_Commune),公社,编号样本；名称与边界待核,-,500000,法兰克福广域市 (Frankfurt_Metropolitan_City)

@@ -1,0 +1,19 @@
+# name,kind,label,seat_name,population,parent,basis_unit
+理想国总统选举参与单位 (The_Republic_State_Presidential_Constituency),总统选举参与单位,理想国按定期议会选举附加案决定产生模式,联邦总统,550000000,联邦同盟 (Federal_Union),The_Republic_State
+理想国联邦国会改选单位 (The_Republic_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,550000000,联邦同盟 (Federal_Union),The_Republic_State
+马耳他总统选举参与单位 (Malta_State_Presidential_Constituency),总统选举参与单位,直选时仅当届获临时投票身份；大会模式按州议员人口比例折算且不少于三票,联邦总统,-,联邦同盟 (Federal_Union),Malta_State
+马耳他联邦国会改选单位 (Malta_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,-,联邦同盟 (Federal_Union),Malta_State
+塞浦路斯总统选举参与单位 (Cyprus_State_Presidential_Constituency),总统选举参与单位,直选时仅当届获临时投票身份；大会模式按州议员人口比例折算且不少于三票,联邦总统,-,联邦同盟 (Federal_Union),Cyprus_State
+塞浦路斯联邦国会改选单位 (Cyprus_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,-,联邦同盟 (Federal_Union),Cyprus_State
+格陵兰总统选举参与单位 (Greenland_State_Presidential_Constituency),总统选举参与单位,直选时仅当届获临时投票身份；大会模式按州议员人口比例折算且不少于三票,联邦总统,-,联邦同盟 (Federal_Union),Greenland_State
+格陵兰联邦国会改选单位 (Greenland_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,-,联邦同盟 (Federal_Union),Greenland_State
+冰岛总统选举参与单位 (Iceland_State_Presidential_Constituency),总统选举参与单位,直选时仅当届获临时投票身份；大会模式按州议员人口比例折算且不少于三票,联邦总统,-,联邦同盟 (Federal_Union),Iceland_State
+冰岛联邦国会改选单位 (Iceland_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,-,联邦同盟 (Federal_Union),Iceland_State
+圣皮埃尔和密克隆总统选举参与单位 (Saint_Pierre_and_Miquelon_State_Presidential_Constituency),总统选举参与单位,直选时仅当届获临时投票身份；大会模式按州议员人口比例折算且不少于三票,联邦总统,-,联邦同盟 (Federal_Union),Saint_Pierre_and_Miquelon_State
+圣皮埃尔和密克隆联邦国会改选单位 (Saint_Pierre_and_Miquelon_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,-,联邦同盟 (Federal_Union),Saint_Pierre_and_Miquelon_State
+斯瓦尔巴群岛总统选举参与单位 (Svalbard_State_Presidential_Constituency),总统选举参与单位,直选时仅当届获临时投票身份；大会模式按州议员人口比例折算且不少于三票,联邦总统,-,联邦同盟 (Federal_Union),Svalbard_State
+斯瓦尔巴群岛联邦国会改选单位 (Svalbard_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,-,联邦同盟 (Federal_Union),Svalbard_State
+扬马延岛总统选举参与单位 (Jan_Mayen_State_Presidential_Constituency),总统选举参与单位,直选时仅当届获临时投票身份；大会模式按州议员人口比例折算且不少于三票,联邦总统,-,联邦同盟 (Federal_Union),Jan_Mayen_State
+扬马延岛联邦国会改选单位 (Jan_Mayen_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,-,联邦同盟 (Federal_Union),Jan_Mayen_State
+法属圭亚那总统选举参与单位 (French_Guiana_State_Presidential_Constituency),总统选举参与单位,直选时仅当届获临时投票身份；大会模式按州议员人口比例折算且不少于三票,联邦总统,-,联邦同盟 (Federal_Union),French_Guiana_State
+法属圭亚那联邦国会改选单位 (French_Guiana_State_Congress_Constituency),联邦国会改选单位,州公民院配合联邦选举日改选；新届州议员兼任,联邦国会议员,-,联邦同盟 (Federal_Union),French_Guiana_State

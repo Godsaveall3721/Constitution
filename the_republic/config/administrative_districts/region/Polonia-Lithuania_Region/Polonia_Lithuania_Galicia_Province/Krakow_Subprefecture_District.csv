@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+克拉科夫副公社 (Krakow_Subprefecture_Commune),公社,副省会,克拉科夫副（配置推定）,500000,克拉科夫副省区 (Krakow_Subprefecture_District)
+克拉科夫公社 (Krakow_Commune),公社,-,克拉科夫（配置推定）,1400000,克拉科夫副省区 (Krakow_Subprefecture_District)
+1号公社 (Krakow_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,克拉科夫副省区 (Krakow_Subprefecture_District)

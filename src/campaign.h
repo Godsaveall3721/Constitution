@@ -1,0 +1,102 @@
+#pragma once
+
+#include <array>
+#include <string>
+
+namespace sim {
+
+constexpr int partyCount = 4;
+constexpr int regionCount = 8;
+using Parties = std::array<int, partyCount>;
+using Regions = std::array<int, regionCount>;
+
+enum class Scenario { Direct, Coexistence, Assembly };
+enum class Mode { Direct, Assembly };
+enum class SenateChoice { Pending, HouseOnly, Joint };
+enum class Result { Done, TooSoon, PendingEvent, NoPoints, NoMajority, Invalid, Locked };
+enum class BillKind { Ordinary, IdenticalText, Budget };
+enum class BillStatus { HouseRejected, SenateRejected, Reconsideration, Passed };
+
+struct Election {
+    Parties votes{};
+    Parties house{};
+    Parties directSenate{};
+    std::array<Parties, regionCount> regionSeats{};
+};
+
+struct PresidentialRace {
+    Parties first{};
+    int finalistA = -1;
+    int finalistB = -1;
+    int finalA = 0;
+    int finalB = 0;
+    int winner = -1;
+    bool runoff = false;
+    bool valid = false;
+};
+
+int support(const Parties& chamber, int partyMask);
+int total(const Parties& chamber);
+Parties apportion(const Parties& weights, int seats);
+
+class Campaign {
+public:
+    explicit Campaign(Scenario scenario = Scenario::Assembly);
+    void reset(Scenario scenario);
+
+    int month = 0;
+    int houseDue = 0;
+    int federalDue = 0;
+    int presidentDue = 12;
+    int houseMonth = -1;
+    int congressMonth = -1;
+    int points = 8;
+    int player = 0;
+    int president = 0;
+    int consecutiveTerms = 1;
+    int premier = -1;
+    int caretaker = -1;
+    int coalition = 0;
+    int mandate = 0;
+    int referendum = 42;
+    int refusedAppointments = 0;
+    int nominee = -1;
+    int nominationBloc = 0;
+    int senateChoiceDay = -1;
+    bool confidenceLost = false;
+    bool termReferendumHeld = false;
+    Mode currentMode = Mode::Assembly;
+    Mode nextMode = Mode::Assembly;
+    SenateChoice senateChoice = SenateChoice::Pending;
+    Election election;
+    Parties federalHouse{};
+    Parties indirectSenate{20, 16, 12, 8};
+
+    Result advance();
+    Result campaignIn(int region);
+    Election forecastHouse(int thresholdPercent) const;
+    Result electHouse(int referendumYes, int thresholdPercent);
+    Result renewCongress();
+    PresidentialRace previewPresident(int transferToLeader, int federalLean) const;
+    Result electPresident(int transferToLeader, int federalLean);
+    Result chooseSenate(bool takePart, int yes, int daysSinceOpening);
+    Result nominatePremier(int candidate, int partyMask, int concessions);
+    Result appointPremier(bool refuse);
+    Result noConfidence(int successor, int partyMask, bool fromSenate);
+    Result earlyElection(int daysWithoutReplacement, int thresholdPercent);
+    BillStatus stateBill(BillKind kind, int houseBloc, int senateBloc, bool houseReconsider);
+    void recordFederalBill(bool passed);
+    Parties senate() const;
+    Parties federalDelegation(int state) const;
+    std::string encode() const;
+    bool decode(const std::string& input);
+
+private:
+    Election makeElection(int thresholdPercent) const;
+    void seatHouse(Election elected, bool refreshSenate);
+    Regions regionalEffort_{};
+    int enactedKinds_ = 0;
+    bool federalCredit_ = false;
+};
+
+} // namespace sim

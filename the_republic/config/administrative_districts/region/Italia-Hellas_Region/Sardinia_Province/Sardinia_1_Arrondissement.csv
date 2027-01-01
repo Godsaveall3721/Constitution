@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+卡利亚里公社 (Cagliari_Commune),公社,省会,卡利亚里（配置推定）,150000,1号省区 (Sardinia_1_Arrondissement)
+1号公社 (Sardinia_1_Arrondissement_1_Commune),公社,编号样本；名称与边界待核,-,500000,1号省区 (Sardinia_1_Arrondissement)
+2号公社 (Sardinia_1_Arrondissement_2_Commune),公社,编号样本；名称与边界待核,-,500000,1号省区 (Sardinia_1_Arrondissement)

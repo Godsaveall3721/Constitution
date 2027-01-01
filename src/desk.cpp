@@ -1,0 +1,1340 @@
+#include "desk.h"
+#include "campaign_view.h"
+#include "rules.h"
+#include "symbols.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
+#include <QMap>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPixmap>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QScrollArea>
+#include <QSet>
+#include <QSettings>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QTextBrowser>
+#include <QTreeWidget>
+#include <QVariant>
+#include <QVector>
+#include <QVBoxLayout>
+
+#include <functional>
+#include <memory>
+
+namespace {
+
+constexpr auto resource = ":/constitution/";
+constexpr int payloadRole = Qt::UserRole;
+constexpr int filterRole = Qt::UserRole + 1;
+
+QString readResource(const QString& path)
+{
+    QFile file(path.startsWith(QChar(':')) ? path : QString(resource) + path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromUtf8(file.readAll());
+}
+
+QStringList csvFields(const QString& line)
+{
+    QStringList columns;
+    QString field;
+    bool quoted = false;
+    for (int i = 0; i < line.size(); ++i) {
+        const QChar ch = line[i];
+        if (ch == QChar('"')) {
+            if (quoted && i + 1 < line.size() && line[i + 1] == QChar('"')) {
+                field += ch;
+                ++i;
+            } else {
+                quoted = !quoted;
+            }
+        } else if (ch == QChar(',') && !quoted) {
+            columns.append(field.trimmed());
+            field.clear();
+        } else {
+            field += ch;
+        }
+    }
+    columns.append(field.trimmed());
+    return columns;
+}
+
+QList<QStringList> readTable(const QString& path, int columnCount)
+{
+    QList<QStringList> result;
+    for (const auto& line : readResource(path).split(QChar('\n'))) {
+        const auto trimmed = line.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QChar('#')))
+            continue;
+        const auto fields = csvFields(trimmed);
+        if (fields.size() != columnCount)
+            qWarning("Malformed CSV row in %s", qPrintable(path));
+        else
+            result.append(fields);
+    }
+    return result;
+}
+
+QString stableId(const QString& name)
+{
+    const int start = name.lastIndexOf(QStringLiteral(" ("));
+    if (start >= 0 && name.endsWith(QChar(')')))
+        return name.mid(start + 2, name.size() - start - 3);
+    return name;
+}
+
+QString displayName(const QString& name)
+{
+    return name.section(QStringLiteral(" ("), 0, 0);
+}
+
+QString displayValue(const QString& value)
+{
+    return value.isEmpty() || value == "-" ? QStringLiteral("待录") : value;
+}
+
+QLabel* label(const QString& text, const QString& name = {})
+{
+    auto* result = new QLabel(text);
+    result->setTextFormat(Qt::PlainText);
+    result->setWordWrap(true);
+    result->setObjectName(name);
+    return result;
+}
+
+QSpinBox* number(int min, int max)
+{
+    auto* result = new QSpinBox;
+    result->setRange(min, max);
+    result->setGroupSeparatorShown(true);
+    return result;
+}
+
+QString localNumber(const QString& text)
+{
+    bool ok = false;
+    const auto population = text.toLongLong(&ok);
+    return ok ? QLocale().toString(population) : displayValue(text);
+}
+
+using Save = std::function<void(const QString&, const QString&, const QString&)>;
+
+struct Clause {
+    QString id;
+    QString scope;
+    QString section;
+    QString text;
+};
+
+QVector<Clause> readClauses()
+{
+    static const QRegularExpression federal(R"(^([0-9]+)\.\s*(.+)$)");
+    static const QRegularExpression subject(R"(^([A-Z]{1,2})\.\s*(.+)$)");
+    static const QRegularExpression title(R"(^([IVX]+)\s+(.+)$)");
+    static const QRegularExpression republic(R"(^([ivxl]+)\.\s*(.+)$)");
+    static const QRegularExpression subclause(R"(^\(([ivx]+)\)\s*(.+)$)");
+    QVector<Clause> result;
+    QString scope = "FU";
+    QString chapter;
+    QString section = QStringLiteral("序言");
+    QString lastId;
+    bool afterword = false;
+    for (const QString& raw : readResource("README.md").split(QChar('\n'))) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith(QStringLiteral("《")))
+            continue;
+        if (line.startsWith("-----")) {
+            if (line.contains(QStringLiteral("加盟州宪法"))) {
+                scope = "TR";
+                section = QStringLiteral("序言");
+                lastId.clear();
+            }
+            continue;
+        }
+        if (line == QStringLiteral("序言"))
+            continue;
+        if (scope == "FU" && (line == QStringLiteral("联邦机构") || line == QStringLiteral("联邦与邦")
+            || line == QStringLiteral("联邦宪法修正案"))) {
+            section = line;
+            continue;
+        }
+        if (line.startsWith(QStringLiteral("三重动态变轨共和制"))) {
+            afterword = true;
+            result.append({"TR.NOTE", scope, QStringLiteral("制度说明"), line});
+            continue;
+        }
+        if (afterword) {
+            result.last().text += '\n' + line;
+            continue;
+        }
+        const auto chapterMatch = title.match(line);
+        if (scope == "TR" && chapterMatch.hasMatch()) {
+            chapter = chapterMatch.captured(1);
+            section = chapter + "  " + chapterMatch.captured(2);
+            continue;
+        }
+        const auto primary = scope == "FU" ? federal.match(line) : republic.match(line);
+        if (primary.hasMatch()) {
+            lastId = scope + "." + (scope == "TR" ? chapter + "." : QString()) + primary.captured(1);
+            result.append({lastId, scope, section, primary.captured(2)});
+            continue;
+        }
+        const auto secondary = scope == "FU" ? subject.match(line) : subclause.match(line);
+        if (secondary.hasMatch() && !lastId.isEmpty()) {
+            result.append({lastId + "." + secondary.captured(1), scope, section, secondary.captured(2)});
+            continue;
+        }
+        if (section == QStringLiteral("序言") && lastId.isEmpty()) {
+            lastId = scope + ".PRE";
+            result.append({lastId, scope, section, line});
+        } else if (!result.isEmpty()) {
+            result.last().text += '\n' + line;
+        }
+    }
+    return result;
+}
+
+bool filterTree(QTreeWidgetItem* item, const QString& search, bool parentMatches = false)
+{
+    const bool self = parentMatches || item->data(0, filterRole).toString().contains(search, Qt::CaseInsensitive);
+    bool hasMatchingChild = false;
+    for (int i = 0; i < item->childCount(); ++i)
+        hasMatchingChild = filterTree(item->child(i), search, self) || hasMatchingChild;
+    const bool show = self || hasMatchingChild;
+    item->setHidden(!show);
+    if (!search.isEmpty() && hasMatchingChild)
+        item->setExpanded(true);
+    return show;
+}
+
+void attachSearch(QLineEdit* search, QTreeWidget* tree)
+{
+    QObject::connect(search, &QLineEdit::textChanged, tree, [tree](const QString& text) {
+        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+            filterTree(tree->topLevelItem(i), text.trimmed());
+    });
+}
+
+struct DistrictData {
+    QMap<QString, QStringList> districts;
+    QMap<QString, QMap<QString, QSet<QString>>> cantons;
+    bool valid = true;
+};
+
+DistrictData readDistricts()
+{
+    DistrictData data;
+    const auto add = [&data](const QString& path) {
+        for (const auto& row : readTable(path, 6)) {
+            const auto id = stableId(row[0]);
+            if (id == row[0] || data.districts.contains(id)) {
+                qWarning("Missing or duplicate district ID: %s", qPrintable(id));
+                data.valid = false;
+                continue;
+            }
+            data.districts.insert(id, row);
+        }
+    };
+    add("federal_union/config/nation.csv");
+    for (const QString entity : {QString("federal_union"), QString("the_republic")}) {
+        QDirIterator files(QString(resource) + entity + "/config/administrative_districts",
+                           {"*.csv"}, QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext())
+            add(files.next());
+    }
+    QDirIterator election(QString(resource) + "the_republic/config/electoral_districts", {"Canton_Constituencies.csv"},
+                          QDir::Files, QDirIterator::Subdirectories);
+    while (election.hasNext()) {
+        for (const auto& row : readTable(election.next(), 7)) {
+            data.cantons[stableId(row[5])][row[0]].insert(row[6]);
+            if (!data.districts.contains(row[6]))
+                data.valid = false;
+        }
+    }
+    for (auto it = data.districts.cbegin(); it != data.districts.cend(); ++it) {
+        const auto parent = stableId(it.value()[5]);
+        if (it.key() != "Federal_Union" && !data.districts.contains(parent))
+            data.valid = false;
+    }
+    return data;
+}
+
+QWidget* makeDistrictPage(const DistrictData& data)
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText(QStringLiteral("搜索区划、驻地、层级或英文 ID"));
+    layout->addWidget(search);
+    auto* splitter = new QSplitter;
+    auto* tree = new QTreeWidget;
+    tree->setHeaderLabels({QStringLiteral("行政区划"), QStringLiteral("类别")});
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->setUniformRowHeights(true);
+    auto* detail = new QTextBrowser;
+    splitter->addWidget(tree);
+    splitter->addWidget(detail);
+    splitter->setSizes({545, 500});
+    layout->addWidget(splitter, 1);
+
+    QMap<QString, QTreeWidgetItem*> nodes;
+    for (auto it = data.districts.cbegin(); it != data.districts.cend(); ++it) {
+        const auto row = it.value();
+        auto* item = new QTreeWidgetItem({displayName(row[0]), row[1]});
+        item->setData(0, payloadRole, it.key());
+        item->setData(0, filterRole, row.join(' '));
+        nodes.insert(it.key(), item);
+    }
+    auto* unionNode = nodes.value("Federal_Union");
+    auto* members = new QTreeWidgetItem({QStringLiteral("加盟州")});
+    auto* federalDistrict = new QTreeWidgetItem({QStringLiteral("联邦直辖区")});
+    auto* territories = new QTreeWidgetItem({QStringLiteral("联邦海外属地")});
+    for (auto* group : {members, federalDistrict, territories})
+        group->setData(0, filterRole, group->text(0));
+    if (unionNode) {
+        tree->addTopLevelItem(unionNode);
+        unionNode->addChildren({members, federalDistrict, territories});
+    } else {
+        tree->addTopLevelItems({members, federalDistrict, territories});
+    }
+    for (auto it = data.districts.cbegin(); it != data.districts.cend(); ++it) {
+        if (it.key() == "Federal_Union")
+            continue;
+        const auto row = it.value();
+        auto* parent = nodes.value(stableId(row[5]));
+        if (parent == unionNode) {
+            if (row[1] == QStringLiteral("加盟州"))
+                parent = members;
+            else if (row[1] == QStringLiteral("联邦直辖区"))
+                parent = federalDistrict;
+            else if (row[1] == QStringLiteral("联邦海外属地"))
+                parent = territories;
+        }
+        if (parent && parent != nodes.value(it.key()))
+            parent->addChild(nodes.value(it.key()));
+        else
+            tree->addTopLevelItem(nodes.value(it.key()));
+    }
+    QObject::connect(tree, &QTreeWidget::currentItemChanged, detail,
+        [data, detail](QTreeWidgetItem* item, QTreeWidgetItem*) {
+            if (!item)
+                return;
+            const auto id = item->data(0, payloadRole).toString();
+            QString html = QStringLiteral("<h2>%1</h2>").arg(item->text(0).toHtmlEscaped());
+            const auto row = data.districts.value(id);
+            if (row.isEmpty()) {
+                detail->setHtml(html + QStringLiteral("<p>辖区 %1</p>").arg(item->childCount()));
+                return;
+            }
+            html += QStringLiteral("<p><b>类别</b> %1<br><b>上级</b> %2<br><b>驻地</b> %3<br>"
+                "<b>配置人口</b> %4<br><b>区划 ID</b> %5<br><b>备注</b> %6</p>")
+                .arg(row[1].toHtmlEscaped(), displayName(row[5]).toHtmlEscaped(),
+                     displayValue(row[3]).toHtmlEscaped(), localNumber(row[4]).toHtmlEscaped(),
+                     id.toHtmlEscaped(), displayValue(row[2]).toHtmlEscaped());
+            const QMap<QString, QString> profiles = {
+                {QStringLiteral("大区"), QStringLiteral("理想国 V.ii–vi。大区议会为自由式名单制、四年任期；议会选出主席与委员会，内政部会议任免大区区长。")},
+                {QStringLiteral("省"), QStringLiteral("理想国 V.vii–xi。省议会按县选区实行开放式名单制、五年任期；议会选出主席与委员会，内政部会议任免省长。")},
+                {QStringLiteral("广域市"), QStringLiteral("理想国 V.xii–xvi。议会按县选区实行开放式名单制，市长相对多数直选，两者任期五年。")},
+                {QStringLiteral("省区"), QStringLiteral("理想国 V.xvii–xviii。省下的三级辅助行政区，副省长由内政部会议任免。")},
+                {QStringLiteral("公社"), QStringLiteral("理想国 V.xix–xxii。四级行政区，委员会由公民经单记让渡制选举、任期七年；委员会选出市长并产生市政厅。")},
+                {QStringLiteral("联邦直辖区"), QStringLiteral("联邦第 20、34 条。罗马城内的联邦专属地，与理想国罗马广域市分别建档。")},
+                {QStringLiteral("联邦海外属地"), QStringLiteral("联邦第 34 条列名，由联邦层级管理；驻地和内部分区待资料补充。")}
+            };
+            QString profile = profiles.value(row[1]);
+            if (row[1] == QStringLiteral("加盟州")) {
+                profile = id == "The_Republic_State"
+                    ? QStringLiteral("联邦第 1、9、17–18、34 条。首都雅典。理想国总统兼任联邦总统；州下辖八个大区。")
+                    : QStringLiteral("联邦第 9、17–18、34 条。参与联邦选举与理事会；内部区划、人口及驻地待该州资料补充。");
+            }
+            html += "<p>" + profile.toHtmlEscaped() + "</p>";
+            const auto cantonMap = data.cantons.value(id);
+            if (!cantonMap.isEmpty()) {
+                html += QStringLiteral("<h3>县选区</h3><p>供地方议会选举使用。</p><ul>");
+                for (auto it = cantonMap.cbegin(); it != cantonMap.cend(); ++it)
+                    html += QStringLiteral("<li>%1 · %2 个公社</li>")
+                        .arg(displayName(it.key()).toHtmlEscaped()).arg(it.value().size());
+                html += "</ul>";
+            }
+            detail->setHtml(html);
+        });
+    attachSearch(search, tree);
+    if (unionNode) {
+        unionNode->setExpanded(true);
+        members->setExpanded(true);
+        if (auto* core = nodes.value("The_Republic_State"))
+            core->setExpanded(true);
+        tree->setCurrentItem(unionNode);
+    }
+    return page;
+}
+
+QWidget* makeClausePage(const QVector<Clause>& clauses, const QMap<QString, QStringList>& references,
+                        const std::function<void(const QString&)>& openProcedure, const Save& save)
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText(QStringLiteral("搜索全文，如「州总理」「FU.15」「TR.V.xxiv」"));
+    layout->addWidget(search);
+    auto* splitter = new QSplitter;
+    auto* tree = new QTreeWidget;
+    tree->setHeaderHidden(true);
+    auto* readerPane = new QWidget;
+    auto* readerLayout = new QVBoxLayout(readerPane);
+    readerLayout->setContentsMargins(0, 0, 0, 0);
+    auto* reader = new QTextBrowser;
+    auto* tools = new QComboBox;
+    auto* run = new QPushButton(QStringLiteral("打开关联工具"));
+    auto* record = new QPushButton(QStringLiteral("登记审查记录"));
+    auto* actions = new QHBoxLayout;
+    actions->addWidget(tools, 1);
+    actions->addWidget(run);
+    actions->addWidget(record);
+    readerLayout->addWidget(reader, 1);
+    readerLayout->addLayout(actions);
+    splitter->addWidget(tree);
+    splitter->addWidget(readerPane);
+    splitter->setSizes({315, 715});
+    layout->addWidget(splitter, 1);
+
+    const auto scopeTitle = !clauses.isEmpty() && clauses.first().scope == "FU"
+        ? QStringLiteral("联邦同盟宪法") : QStringLiteral("理想国州宪法");
+    auto* scope = new QTreeWidgetItem(tree, {scopeTitle});
+    scope->setData(0, filterRole, scopeTitle);
+    QMap<QString, QTreeWidgetItem*> groups;
+    QTreeWidgetItem* first = nullptr;
+    for (int i = 0; i < clauses.size(); ++i) {
+        const auto& clause = clauses[i];
+        const QString key = clause.scope + ":" + clause.section;
+        if (!groups.contains(key)) {
+            auto* section = new QTreeWidgetItem(scope, {clause.section});
+            section->setData(0, filterRole, clause.section);
+            groups.insert(key, section);
+        }
+        const auto compact = clause.text.left(23).section('\n', 0, 0).trimmed();
+        auto* leaf = new QTreeWidgetItem(groups[key], {clause.id + "  " + compact});
+        leaf->setData(0, payloadRole, i);
+        leaf->setData(0, filterRole, clause.id + " " + clause.text);
+        if (!first)
+            first = leaf;
+    }
+    QObject::connect(tree, &QTreeWidget::currentItemChanged, reader,
+        [clauses, references, reader, tools, run, record](QTreeWidgetItem* item, QTreeWidgetItem*) {
+            tools->clear();
+            const auto index = item ? item->data(0, payloadRole) : QVariant();
+            record->setEnabled(index.isValid());
+            if (!index.isValid()) {
+                reader->clear();
+                run->setEnabled(false);
+                return;
+            }
+            const auto& clause = clauses.at(index.toInt());
+            const auto links = references.value(clause.id);
+            tools->addItems(links);
+            run->setEnabled(!links.isEmpty());
+            const auto note = links.isEmpty() ? QStringLiteral("查阅与人工审查") : QStringLiteral("已关联流程或区划");
+            reader->setHtml(QStringLiteral("<h2>%1</h2><p>%2 · %3</p><p style='white-space:pre-wrap'>%4</p>")
+                .arg(clause.id.toHtmlEscaped(), clause.section.toHtmlEscaped(),
+                     note.toHtmlEscaped(), clause.text.toHtmlEscaped()));
+        });
+    QObject::connect(run, &QPushButton::clicked, tools, [tools, openProcedure] {
+        openProcedure(tools->currentText());
+    });
+    QObject::connect(record, &QPushButton::clicked, page, [page, tree, clauses, save] {
+        const auto index = tree->currentItem()->data(0, payloadRole).toInt();
+        bool ok = false;
+        const auto note = QInputDialog::getMultiLineText(page, QStringLiteral("登记条文审查"),
+            QStringLiteral("记录事实、适用理由或待核问题"), {}, &ok);
+        if (ok && !note.trimmed().isEmpty())
+            save(clauses[index].id, QStringLiteral("条文审查"), note.trimmed());
+    });
+    attachSearch(search, tree);
+    scope->setExpanded(true);
+    if (first) {
+        first->parent()->setExpanded(true);
+        tree->setCurrentItem(first);
+    }
+    return page;
+}
+
+QString stageTitle(law::Stage stage)
+{
+    switch (stage) {
+    case law::Stage::Congress: return QStringLiteral("国会初审");
+    case law::Stage::Council: return QStringLiteral("理事会审议");
+    case law::Stage::CongressOverride: return QStringLiteral("国会驳回理事会异议");
+    case law::Stage::President: return QStringLiteral("总统签署或退回复议");
+    case law::Stage::Reconsideration: return QStringLiteral("议会复议");
+    case law::Stage::MandatoryPublication: return QStringLiteral("法案已强制生效，待公布");
+    case law::Stage::Published: return QStringLiteral("已签署公布");
+    case law::Stage::Closed: return QStringLiteral("表决未通过");
+    }
+    return {};
+}
+
+QString errorTitle(law::Error error)
+{
+    switch (error) {
+    case law::Error::InvalidDay: return QStringLiteral("日期必须不早于上一环节。");
+    case law::Error::InvalidCount: return QStringLiteral("请输入有效的赞成票数及全体人数。");
+    case law::Error::TooEarly: return QStringLiteral("30 日异议期尚未届满。");
+    case law::Error::TooLate: return QStringLiteral("已超过该动作的宪法时限。");
+    case law::Error::MissingText: return QStringLiteral("请确认两机构同文，或填写总统退回理由。");
+    case law::Error::WrongStage: return QStringLiteral("当前阶段不能执行该动作。");
+    case law::Error::None: return {};
+    }
+    return {};
+}
+
+struct VoteFields {
+    QWidget* widget;
+    QSpinBox* yes;
+    QSpinBox* total;
+
+    law::Vote value() const { return {yes->value(), total->value()}; }
+};
+
+VoteFields makeVote()
+{
+    VoteFields fields{new QWidget, number(0, 999999999), number(0, 999999999)};
+    auto* layout = new QHBoxLayout(fields.widget);
+    layout->setContentsMargins(0, 0, 0, 0);
+    fields.yes->setAccessibleName(QStringLiteral("赞成票"));
+    fields.total->setAccessibleName(QStringLiteral("投票基数"));
+    layout->addWidget(fields.yes);
+    layout->addWidget(label("/"));
+    layout->addWidget(fields.total);
+    return fields;
+}
+
+QWidget* makeBillPage(const QVector<Clause>& clauses, const Save& save)
+{
+    using law::BillKind;
+    using law::Stage;
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(label(QStringLiteral("联邦法案"), "pageTitle"));
+    layout->addWidget(label(QStringLiteral("第 10、13–15 条 · 共同立法与联邦专属立法采用不同的理事会程序。")));
+    auto* name = new QLineEdit;
+    auto* scope = new QComboBox;
+    for (const auto& clause : clauses) {
+        if (clause.id.startsWith("FU.27.") || clause.id.startsWith("FU.28.")) {
+            const bool exclusive = clause.id.startsWith("FU.27.");
+            scope->addItem(clause.id + "  " + clause.text.section(QStringLiteral("："), 0, 0),
+                exclusive ? 0 : 1);
+        }
+    }
+    scope->addItem(QStringLiteral("联邦宪法修正案"), 1);
+    scope->addItem(QStringLiteral("影响各州财政或行政组织的法案"), 1);
+    scope->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    scope->setMinimumContentsLength(22);
+    auto* setup = new QFormLayout;
+    setup->addRow(QStringLiteral("案名"), name);
+    setup->addRow(QStringLiteral("权限事项"), scope);
+    auto* proposer = new QComboBox;
+    proposer->addItems({QStringLiteral("联邦国会"), QStringLiteral("联邦理事会")});
+    setup->addRow(QStringLiteral("创议机构"), proposer);
+    layout->addLayout(setup);
+
+    auto* status = label(QStringLiteral("国会初审"), "pageTitle");
+    auto* note = label({});
+    layout->addWidget(status);
+    layout->addWidget(note);
+    auto* controls = new QFormLayout;
+    auto* day = number(0, 1000000);
+    auto congress = makeVote();
+    auto council = makeVote();
+    auto* sameText = new QCheckBox(QStringLiteral("确认通过相同文本"));
+    auto* action = new QComboBox;
+    auto* reason = new QLineEdit;
+    auto* feedback = label({}, "result");
+    controls->addRow(QStringLiteral("模拟日"), day);
+    controls->addRow(QStringLiteral("国会赞成 / 全体"), congress.widget);
+    controls->addRow(QStringLiteral("理事会赞成 / 全体"), council.widget);
+    controls->addRow(sameText);
+    controls->addRow(QStringLiteral("动作"), action);
+    controls->addRow(QStringLiteral("退回理由"), reason);
+    layout->addLayout(controls);
+    auto* buttons = new QHBoxLayout;
+    auto* apply = new QPushButton(QStringLiteral("执行本环节"));
+    auto* reset = new QPushButton(QStringLiteral("新建法案"));
+    buttons->addWidget(apply);
+    buttons->addWidget(reset);
+    buttons->addStretch();
+    layout->addLayout(buttons);
+    layout->addWidget(feedback);
+    layout->addStretch();
+
+    auto bill = std::make_shared<law::FederalBill>(BillKind::FederalExclusive);
+    const auto update = [=] {
+        const auto stage = bill->stage();
+        const bool exclusive = scope->currentData().toInt() == 0;
+        const bool finished = stage == Stage::Published || stage == Stage::Closed;
+        const bool congressVote = stage == Stage::Congress || stage == Stage::CongressOverride
+            || stage == Stage::Reconsideration;
+        const bool councilVote = !exclusive && (stage == Stage::Council || stage == Stage::Reconsideration);
+        name->setEnabled(stage == Stage::Congress);
+        scope->setEnabled(stage == Stage::Congress);
+        proposer->setEnabled(stage == Stage::Congress);
+        day->setEnabled(!finished);
+        apply->setEnabled(!finished);
+        congress.widget->setEnabled(congressVote);
+        council.widget->setEnabled(councilVote);
+        sameText->setEnabled(councilVote);
+        action->clear();
+        if (stage == Stage::Council && exclusive) {
+            action->addItems({QStringLiteral("记录理事会异议"), QStringLiteral("异议期届满且无异议")});
+        } else if (stage == Stage::President) {
+            action->addItems({QStringLiteral("签署公布"), QStringLiteral("附理由退回复议")});
+        } else {
+            action->addItem(stageTitle(stage));
+        }
+        action->setEnabled(action->count() > 1);
+        reason->setEnabled(false);
+        status->setText(stageTitle(stage));
+        const int deadline = bill->deadline();
+        note->setText(deadline >= 0
+            ? QStringLiteral("上一环节为第 %1 日。当前动作法定截止日为第 %2 日。")
+                .arg(bill->lastDay()).arg(deadline)
+            : QStringLiteral("以模型内录入的日期和全部席额核算。普通初审以过半数作为模拟口径。"));
+        day->setMinimum(bill->lastDay());
+    };
+    QObject::connect(action, qOverload<int>(&QComboBox::currentIndexChanged), reason, [=](int i) {
+        reason->setEnabled(bill->stage() == Stage::President && i == 1);
+    });
+    QObject::connect(scope, qOverload<int>(&QComboBox::currentIndexChanged), page, [=] {
+        if (bill->stage() == Stage::Congress)
+            update();
+    });
+    QObject::connect(reset, &QPushButton::clicked, page, [=] {
+        *bill = law::FederalBill(BillKind::FederalExclusive);
+        name->clear();
+        reason->clear();
+        sameText->setChecked(false);
+        feedback->clear();
+        update();
+        day->setValue(0);
+        for (auto fields : {congress, council}) {
+            fields.yes->setValue(0);
+            fields.total->setValue(0);
+        }
+        name->setFocus();
+    });
+    QObject::connect(apply, &QPushButton::clicked, page, [=] {
+        if (name->text().trimmed().isEmpty()) {
+            feedback->setText(QStringLiteral("请输入案名。"));
+            return;
+        }
+        const bool exclusive = scope->currentData().toInt() == 0;
+        const auto stage = bill->stage();
+        const auto vote = congress.value();
+        const auto councilVote = council.value();
+        const int today = day->value();
+        const int deadline = bill->deadline();
+        const bool consent = sameText->isChecked();
+        const auto actionName = action->currentText();
+        law::Error result = law::Error::WrongStage;
+        switch (stage) {
+        case Stage::Congress:
+            *bill = law::FederalBill(exclusive ? BillKind::FederalExclusive : BillKind::CouncilConsent);
+            result = bill->congress(today, vote);
+            break;
+        case Stage::CongressOverride:
+            result = bill->congress(today, vote);
+            break;
+        case Stage::Council:
+            result = bill->council(today, councilVote, exclusive ? action->currentIndex() == 0 : consent);
+            break;
+        case Stage::President:
+        case Stage::MandatoryPublication:
+            result = bill->president(today, stage == Stage::President && action->currentIndex() == 1,
+                !reason->text().trimmed().isEmpty());
+            break;
+        case Stage::Reconsideration:
+            result = bill->reconsider(today, vote, councilVote, consent);
+            break;
+        case Stage::Published:
+        case Stage::Closed:
+            break;
+        }
+        if (result != law::Error::None) {
+            feedback->setText(errorTitle(result));
+            return;
+        }
+        QString record = QStringLiteral("%1 · %2提案 · %3：%4（第 %5 日）")
+            .arg(name->text().trimmed(), proposer->currentText(), scope->currentText(), actionName).arg(today);
+        if (stage == Stage::Congress || stage == Stage::CongressOverride || stage == Stage::Reconsideration)
+            record += QStringLiteral("；国会 %1/%2").arg(vote.yes).arg(vote.total);
+        if (!exclusive && (stage == Stage::Council || stage == Stage::Reconsideration))
+            record += QStringLiteral("；理事会 %1/%2").arg(councilVote.yes).arg(councilVote.total);
+        if (stage == Stage::President && bill->stage() == Stage::Reconsideration)
+            record += QStringLiteral("；理由：") + reason->text().trimmed();
+        if (stage == Stage::MandatoryPublication && today > deadline)
+            record += QStringLiteral("；逾期公布");
+        feedback->setText(record);
+        save(QStringLiteral("FU.10 / FU.13–15"), stageTitle(bill->stage()), record);
+        for (auto fields : {congress, council}) {
+            fields.yes->setValue(0);
+            fields.total->setValue(0);
+        }
+        reason->clear();
+        sameText->setChecked(false);
+        update();
+    });
+    update();
+    return page;
+}
+
+law::Threshold threshold(const QString& token)
+{
+    using law::Threshold;
+    const QMap<QString, Threshold> thresholds = {
+        {"half", Threshold::Half}, {"twoThirds", Threshold::TwoThirds}, {"oneThird", Threshold::OneThird},
+        {"overTwoThirds", Threshold::OverTwoThirds}, {"threeQuarters", Threshold::ThreeQuarters},
+        {"fourSevenths", Threshold::FourSevenths}, {"fiveSevenths", Threshold::FiveSevenths}
+    };
+    return thresholds.value(token, Threshold::Majority);
+}
+
+struct CheckResult { bool passed; QString detail; };
+using Check = std::function<CheckResult()>;
+
+Check addCheck(QFormLayout* form, const QJsonArray& descriptor)
+{
+    const auto kind = descriptor[0].toString();
+    const auto title = descriptor[1].toString();
+    auto* titleLabel = label(title);
+    if (kind == "check") {
+        auto* box = new QCheckBox(QStringLiteral("已确认"));
+        box->setAccessibleName(title);
+        form->addRow(titleLabel, box);
+        return [box, title] { return CheckResult{box->isChecked(), title}; };
+    }
+    if (kind == "vote" || kind == "quorum") {
+        auto fields = makeVote();
+        fields.yes->setAccessibleName(title + QStringLiteral("的分子"));
+        fields.total->setAccessibleName(title + QStringLiteral("的基数"));
+        form->addRow(titleLabel, fields.widget);
+        const auto rule = threshold(descriptor[2].toString());
+        return [fields, rule, title, kind] {
+            const auto value = fields.value();
+            const int minimum = law::requiredVotes(value.total, rule);
+            const bool valid = value.total > 0 && (kind == "quorum" || value.valid());
+            const bool passed = valid && value.yes >= minimum;
+            return CheckResult{passed, valid
+                ? QStringLiteral("%1：%2 / %3，门槛 %4").arg(title).arg(value.yes).arg(value.total).arg(minimum)
+                : QStringLiteral("%1：需要有效票数和正数基数").arg(title)};
+        };
+    }
+    auto* value = number(-1, 1000000000);
+    value->setValue(-1);
+    value->setSpecialValueText(QStringLiteral("待输入"));
+    value->setAccessibleName(title);
+    form->addRow(titleLabel, value);
+    const int low = descriptor[2].toInt();
+    const int high = descriptor.size() > 3 ? descriptor[3].toInt() : low;
+    return [kind, value, title, low, high] {
+        const int entered = value->value();
+        const bool passed = entered >= 0 && (kind == "min" ? entered >= low
+            : kind == "max" ? entered <= high : (entered >= low && entered <= high));
+        const auto range = kind == "min" ? QStringLiteral("至少 %1").arg(low)
+            : kind == "max" ? QStringLiteral("至多 %1").arg(high)
+            : QStringLiteral("%1–%2").arg(low).arg(high);
+        const auto shown = entered < 0 ? QStringLiteral("待输入") : QString::number(entered);
+        return CheckResult{passed, QStringLiteral("%1：%2（%3）").arg(title, shown, range)};
+    };
+}
+
+QWidget* makeProcedurePage(const QJsonArray& descriptions, QComboBox*& selector, const Save& save)
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    auto* procedures = new QComboBox;
+    selector = procedures;
+    procedures->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    procedures->setMinimumContentsLength(25);
+    for (const auto& entry : descriptions)
+        procedures->addItem(entry.toObject().value("title").toString());
+    layout->addWidget(procedures);
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    layout->addWidget(scroll, 1);
+    const auto load = [=](int i) {
+        if (i < 0)
+            return;
+        const auto entry = descriptions[i].toObject();
+        const auto refs = entry.value("refs").toString();
+        auto* formPage = new QWidget;
+        auto* container = new QVBoxLayout(formPage);
+        const auto title = entry.value("title").toString();
+        container->addWidget(label(title, "pageTitle"));
+        container->addWidget(label(refs, "muted"));
+        if (entry.contains("note"))
+            container->addWidget(label(entry.value("note").toString()));
+        auto* form = new QFormLayout;
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        QVector<Check> checks;
+        for (const auto& descriptor : entry.value("checks").toArray())
+            checks.append(addCheck(form, descriptor.toArray()));
+        container->addLayout(form);
+        auto* subject = new QLineEdit;
+        subject->setPlaceholderText(QStringLiteral("可填案号、涉事州、议院或地方区划"));
+        container->addWidget(subject);
+        auto* evidence = new QPlainTextEdit;
+        evidence->setPlaceholderText(QStringLiteral("记录批准依据、决议或待核事实"));
+        evidence->setMaximumHeight(90);
+        container->addWidget(evidence);
+        auto* evaluate = new QPushButton(QStringLiteral("核对并保存结果"));
+        container->addWidget(evaluate);
+        auto* output = label({}, "result");
+        container->addWidget(output);
+        container->addStretch();
+        QObject::connect(evaluate, &QPushButton::clicked, formPage, [=] {
+            bool all = true;
+            QStringList lines;
+            for (const auto& check : checks) {
+                const auto result = check();
+                all = all && result.passed;
+                lines << (result.passed ? QStringLiteral("满足 · ") : QStringLiteral("待核 · ")) + result.detail;
+            }
+            const QString outcome = all ? QStringLiteral("录入条件均满足") : QStringLiteral("部分条件未满足");
+            const auto summary = lines.join('\n');
+            output->setText(outcome + "\n" + summary);
+            save(refs, title + " · " + outcome, subject->text().trimmed() + '\n' + summary
+                 + '\n' + evidence->toPlainText().trimmed());
+        });
+        scroll->setWidget(formPage);
+    };
+    QObject::connect(procedures, qOverload<int>(&QComboBox::currentIndexChanged), scroll, load);
+    load(procedures->currentIndex());
+    return page;
+}
+
+QWidget* makeElectionPage(const Save& save)
+{
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    auto* page = new QWidget;
+    scroll->setWidget(page);
+    auto* layout = new QVBoxLayout(page);
+    layout->addWidget(label(QStringLiteral("总统产生与议会选举"), "pageTitle"));
+    auto* modeBox = new QGroupBox(QStringLiteral("总统产生模式 · FU.9 / TR.II.i–ii"));
+    auto* modeLayout = new QFormLayout(modeBox);
+    auto modeVote = makeVote();
+    auto* regular = new QCheckBox(QStringLiteral("本次为宪法规定日期的定期议会选举"));
+    regular->setChecked(true);
+    auto* previous = new QComboBox;
+    previous->addItems({QStringLiteral("总统选举大会"), QStringLiteral("公民直选")});
+    auto* modeResult = label({}, "result");
+    auto* calculate = new QPushButton(QStringLiteral("判定总统产生模式"));
+    modeLayout->addRow(regular);
+    modeLayout->addRow(QStringLiteral("现行模式"), previous);
+    modeLayout->addRow(QStringLiteral("附加案赞成 / 有效票"), modeVote.widget);
+    modeLayout->addRow(calculate);
+    modeLayout->addRow(modeResult);
+    layout->addWidget(modeBox);
+
+    auto* election = new QGroupBox(QStringLiteral("总统选举大会 · 排序复选"));
+    auto* ranked = new QVBoxLayout(election);
+    ranked->addWidget(label(QStringLiteral("输入用逗号分隔的候选人。每行填「票数: 候选人 > 候选人」。同一行表示相同排序的一组票。"
+        "最低票并列时暂停并登记选举机关的处理。")));
+    auto* candidates = new QLineEdit;
+    candidates->setPlaceholderText(QStringLiteral("如 甲, 乙, 丙"));
+    auto* ballots = new QPlainTextEdit;
+    ballots->setMaximumHeight(135);
+    ballots->setPlaceholderText(QStringLiteral("7: 甲 > 乙 > 丙\n6: 乙 > 甲 > 丙\n2: 丙 > 乙 > 甲"));
+    auto* count = new QPushButton(QStringLiteral("逐轮计票"));
+    auto* counts = new QPlainTextEdit;
+    counts->setReadOnly(true);
+    counts->setMaximumHeight(135);
+    ranked->addWidget(candidates);
+    ranked->addWidget(ballots);
+    ranked->addWidget(count);
+    ranked->addWidget(counts);
+    layout->addWidget(election);
+
+    auto* partyBox = new QGroupBox(QStringLiteral("政党得票门槛 · TR.III.xxvi / TR.VII.ii"));
+    auto* partyLayout = new QFormLayout(partyBox);
+    auto party = makeVote();
+    auto* compare = new QPushButton(QStringLiteral("按两条原文分别计算"));
+    auto* partyResult = label({}, "result");
+    partyLayout->addRow(QStringLiteral("政党所得票 / 有效票"), party.widget);
+    partyLayout->addRow(compare);
+    partyLayout->addRow(partyResult);
+    layout->addWidget(partyBox);
+    auto* governmentBox = new QGroupBox(QStringLiteral("三重动态变轨 · 政体、组阁、共治"));
+    auto* governmentLayout = new QFormLayout(governmentBox);
+    auto* presidentMode = new QComboBox;
+    presidentMode->addItems({QStringLiteral("总统选举大会"), QStringLiteral("公民直选")});
+    auto* days = number(0, 365);
+    auto senate = makeVote();
+    auto* sameParty = new QComboBox;
+    sameParty->addItems({QStringLiteral("待确认"), QStringLiteral("同党"), QStringLiteral("不同党")});
+    auto* governmentResult = label({}, "result");
+    auto* governmentButton = new QPushButton(QStringLiteral("判定本届组阁模式"));
+    governmentLayout->addRow(QStringLiteral("总统产生模式"), presidentMode);
+    governmentLayout->addRow(QStringLiteral("新一届众议院开会后（日）"), days);
+    governmentLayout->addRow(QStringLiteral("直选参议员赞成参与组阁 / 全体直选席"), senate.widget);
+    governmentLayout->addRow(QStringLiteral("总统与众议院多数"), sameParty);
+    governmentLayout->addRow(governmentButton);
+    governmentLayout->addRow(governmentResult);
+    layout->addWidget(governmentBox);
+    layout->addStretch();
+
+    const auto showGovernmentInputs = [=](int mode) {
+        days->setEnabled(mode == 0);
+        senate.widget->setEnabled(mode == 0);
+        sameParty->setEnabled(mode == 1);
+    };
+    showGovernmentInputs(0);
+    QObject::connect(presidentMode, qOverload<int>(&QComboBox::currentIndexChanged), page, showGovernmentInputs);
+    QObject::connect(regular, &QCheckBox::toggled, modeVote.widget, &QWidget::setEnabled);
+    QObject::connect(calculate, &QPushButton::clicked, page, [=] {
+        const auto vote = modeVote.value();
+        if (regular->isChecked() && !vote.valid()) {
+            modeResult->setText(QStringLiteral("请输入有效的附加案票数。"));
+            return;
+        }
+        const bool direct = regular->isChecked() ? vote.reaches(law::Threshold::Half) : previous->currentIndex() == 1;
+        presidentMode->setCurrentIndex(direct ? 1 : 0);
+        const auto mode = direct ? QStringLiteral("公民直选；其他加盟州获得本次选举的临时投票身份，结果确认后终止。")
+                                 : QStringLiteral("总统选举大会；其他加盟州代表按人口比例折算，各州至少三个完整票。");
+        const auto prefix = regular->isChecked()
+            ? QStringLiteral("定期选举附加案 %1/%2。").arg(vote.yes).arg(vote.total)
+            : QStringLiteral("提前改选延续原模式。");
+        modeResult->setText(prefix + mode);
+        save("FU.9 / TR.II.i–ii", QStringLiteral("总统产生模式"), prefix + mode);
+    });
+    QObject::connect(governmentButton, &QPushButton::clicked, page, [=] {
+        QString outcome;
+        if (presidentMode->currentIndex() == 1) {
+            if (sameParty->currentIndex() == 0) {
+                governmentResult->setText(QStringLiteral("已确定为实权半总统制。请补充总统和众议院多数的党派关系。"));
+                return;
+            }
+            outcome = sameParty->currentIndex() == 1
+                ? QStringLiteral("实权半总统制 · 总统与众议院多数同党。")
+                : QStringLiteral("实权半总统制 · 总统与众议院多数不同党，进入共治。");
+        } else if (days->value() > 7) {
+            outcome = QStringLiteral("未在七日内作出参与决议 · 由众议院单独组阁。如已有时限内决议，请按决议当日重新录入。");
+        } else {
+            const auto vote = senate.value();
+            if (!vote.valid()) {
+                governmentResult->setText(QStringLiteral("请录入有效的直选参议员团表决。七日内未作决议时仍处在组阁选择期。"));
+                return;
+            }
+            outcome = vote.reaches(law::Threshold::Majority)
+                ? QStringLiteral("议会内阁制 · 参众联合组阁，本届众议院任期内绑定。")
+                : QStringLiteral("议会内阁制 · 众议院单独组阁。");
+        }
+        governmentResult->setText(outcome);
+        save("TR.II.i / TR.III.lii / TR.NOTE", QStringLiteral("组阁模式判定"), outcome);
+    });
+    QObject::connect(compare, &QPushButton::clicked, page, [=] {
+        const auto vote = party.value();
+        if (!vote.valid()) {
+            partyResult->setText(QStringLiteral("请输入有效票数。"));
+            return;
+        }
+        const auto meets = [vote](int percentage) {
+            return static_cast<qint64>(vote.yes) * 100 >= static_cast<qint64>(vote.total) * percentage
+                ? QStringLiteral("达到") : QStringLiteral("未达到");
+        };
+        const auto outcome = QStringLiteral("%1/%2 · III.xxvi 的 5%：%3；VII.ii 的 10%：%4。最终适用由审查机关确认。")
+            .arg(vote.yes).arg(vote.total).arg(meets(5), meets(10));
+        partyResult->setText(outcome);
+        save("TR.III.xxvi / TR.VII.ii", QStringLiteral("政党门槛对照"), outcome);
+    });
+    QObject::connect(count, &QPushButton::clicked, page, [=] {
+        auto names = candidates->text().split(QRegularExpression(QStringLiteral("[,，]")));
+        QSet<QString> distinct;
+        bool valid = names.size() >= 2 && names.size() <= 64;
+        for (auto& name : names) {
+            name = name.trimmed();
+            if (name.isEmpty() || distinct.contains(name))
+                valid = false;
+            distinct.insert(name);
+        }
+        std::vector<law::RankedBallot> parsed;
+        for (const auto& line : ballots->toPlainText().split('\n')) {
+            if (line.trimmed().isEmpty())
+                continue;
+            const int delimiter = line.indexOf(':');
+            bool ok = false;
+            const int weight = line.left(delimiter).trimmed().toInt(&ok);
+            if (delimiter < 1 || !ok) {
+                valid = false;
+                break;
+            }
+            law::RankedBallot ballot{weight, {}};
+            for (const auto& name : line.mid(delimiter + 1).split('>'))
+                ballot.ranking.push_back(names.indexOf(name.trimmed()));
+            parsed.push_back(ballot);
+        }
+        const auto result = valid && !parsed.empty() ? law::rankedRunoff(names.size(), parsed)
+                                                    : law::RankedResult{{}, -1, false};
+        if (!result.valid) {
+            counts->setPlainText(QStringLiteral("请核对候选人、票数和排序，每张票内的候选人不得重复。"));
+            return;
+        }
+        QStringList lines;
+        for (int i = 0; i < static_cast<int>(result.rounds.size()); ++i) {
+            const auto& round = result.rounds[i];
+            QStringList tally;
+            for (int j = 0; j < names.size(); ++j)
+                tally << QStringLiteral("%1 %2").arg(names[j]).arg(round.counts[j]);
+            lines << QStringLiteral("第 %1 轮（%2 张有效排序票） · %3")
+                .arg(i + 1).arg(round.activeVotes).arg(tally.join(QStringLiteral(" / ")));
+            if (round.eliminated >= 0)
+                lines << QStringLiteral("淘汰 %1").arg(names[round.eliminated]);
+        }
+        lines << (result.winner >= 0 ? QStringLiteral("当选：%1").arg(names[result.winner])
+                                     : QStringLiteral("未产生胜者，选举机关须处理平票或用尽的排序。"));
+        counts->setPlainText(lines.join('\n'));
+        save("FU.9 / TR.II.i", QStringLiteral("总统选举大会计票"), lines.join('\n'));
+    });
+    return scroll;
+}
+
+QWidget* makeJournal(QTreeWidget*& journal, QTextBrowser*& details)
+{
+    auto* splitter = new QSplitter;
+    journal = new QTreeWidget;
+    journal->setRootIsDecorated(false);
+    journal->setHeaderLabels({QStringLiteral("本地时间"), QStringLiteral("事项")});
+    journal->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    journal->header()->setStretchLastSection(true);
+    details = new QTextBrowser;
+    splitter->addWidget(journal);
+    splitter->addWidget(details);
+    splitter->setSizes({525, 500});
+    QObject::connect(journal, &QTreeWidget::currentItemChanged, details,
+        [viewer = details](QTreeWidgetItem* item, QTreeWidgetItem*) {
+            viewer->setPlainText(item ? item->data(0, payloadRole).toString() : QString());
+        });
+    QSettings settings;
+    const auto history = settings.value("journal").toList();
+    for (auto it = history.crbegin(); it != history.crend(); ++it) {
+        const auto value = it->toMap();
+        auto* item = new QTreeWidgetItem(journal, {value.value("time").toString(), value.value("title").toString()});
+        item->setData(0, payloadRole, value.value("detail"));
+    }
+    return splitter;
+}
+
+QWidget* flag(Symbol symbol, const QString& title, const QString& subtitle)
+{
+    auto* card = new QWidget;
+    auto* layout = new QHBoxLayout(card);
+    auto* image = new QLabel;
+    image->setPixmap(symbolThumbnail(symbol, QSize(90, 59)));
+    image->setAccessibleName(title + QStringLiteral("旗帜"));
+    auto* identity = new QVBoxLayout;
+    identity->addWidget(label(title, "identity"));
+    identity->addWidget(label(subtitle, "muted"));
+    layout->addWidget(image);
+    layout->addLayout(identity, 1);
+    return card;
+}
+
+bool validateData(const DistrictData& data, const QVector<Clause>& clauses,
+                  const QMap<QString, QStringList>& references, const QJsonArray& procedures)
+{
+    QMap<QString, int> totals;
+    for (const auto& row : data.districts)
+        ++totals[row[1]];
+    QSet<QString> ids;
+    for (const auto& clause : clauses)
+        ids.insert(clause.id);
+    bool routesValid = ids.size() == clauses.size();
+    for (auto it = references.cbegin(); it != references.cend(); ++it) {
+        if (!ids.contains(it.key())) {
+            qWarning("Unknown constitutional reference: %s", qPrintable(it.key()));
+            routesValid = false;
+        }
+    }
+    return data.valid && routesValid && clauses.size() == 207 && procedures.size() >= 30
+        && totals.value(QStringLiteral("加盟州")) == 9 && totals.value(QStringLiteral("联邦直辖区")) == 1
+        && totals.value(QStringLiteral("联邦海外属地")) == 29 && totals.value(QStringLiteral("大区")) == 8
+        && totals.value(QStringLiteral("省")) == 86 && totals.value(QStringLiteral("广域市")) == 40;
+}
+
+} // namespace
+
+Desk::Desk()
+{
+    setWindowTitle(QStringLiteral("联邦同盟 · 宪法工作台"));
+    resize(1150, 855);
+    setMinimumSize(760, 620);
+
+    auto* page = new QWidget;
+    setCentralWidget(page);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(22, 16, 22, 18);
+    layout->setSpacing(13);
+    auto* banner = new QWidget;
+    banner->setObjectName("banner");
+    auto* identity = new QHBoxLayout(banner);
+    auto* banners = new QStackedWidget;
+    banners->addWidget(flag(Symbol::FederalFlag, QStringLiteral("联邦同盟"), QStringLiteral("Federal Union · 罗马")));
+    banners->addWidget(flag(Symbol::RepublicFlag, QStringLiteral("理想国"), QStringLiteral("联邦同盟 / 加盟州 / The Republic · 雅典")));
+    identity->addWidget(banners, 1);
+    layout->addWidget(banner);
+    auto* desk = new QSplitter;
+    auto* navigation = new QTreeWidget;
+    navigation->setObjectName("navigation");
+    navigation->setHeaderHidden(true);
+    navigation->setMinimumWidth(197);
+    navigation->setIndentation(16);
+    navigation->setAnimated(false);
+    auto* decks = new QStackedWidget;
+    desk->addWidget(navigation);
+    desk->addWidget(decks);
+    desk->setSizes({230, 880});
+    desk->setStretchFactor(0, 0);
+    desk->setStretchFactor(1, 1);
+    desk->setChildrenCollapsible(false);
+    layout->addWidget(desk, 1);
+    layout->addWidget(label(QStringLiteral("F.U.–T.R. v3.5  ·  本地宪制模拟"), "muted"));
+
+    QTreeWidget* journal = nullptr;
+    QTextBrowser* details = nullptr;
+    auto* journalPage = makeJournal(journal, details);
+    const Save save = [this, journal](const QString& refs, const QString& title, const QString& contents) {
+        QSettings settings;
+        auto history = settings.value("journal").toList();
+        const auto now = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
+        const auto detail = refs + "\n\n" + contents.trimmed();
+        history.append(QVariantMap{{"time", now}, {"title", title}, {"detail", detail}});
+        settings.setValue("journal", history);
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            QMessageBox::warning(this, QStringLiteral("记录未保存"), QStringLiteral("本机设置目录不可写。"));
+            return;
+        }
+        auto* item = new QTreeWidgetItem({now, title});
+        item->setData(0, payloadRole, detail);
+        journal->insertTopLevelItem(0, item);
+        journal->setCurrentItem(item);
+    };
+
+    const auto clauses = readClauses();
+    const auto districts = readDistricts();
+    const auto procedures = QJsonDocument::fromJson(readResource("data/procedures.json").toUtf8()).array();
+    QMap<QString, QStringList> references;
+    const QString billName = QStringLiteral("正式法案流程");
+    const QString districtName = QStringLiteral("行政区划");
+    const QString electionName = QStringLiteral("选举计票工具");
+    const QString federalFlagName = QStringLiteral("联邦同盟旗");
+    const QString republicFlagName = QStringLiteral("理想国州旗");
+    for (const auto& procedure : procedures) {
+        const auto obj = procedure.toObject();
+        for (const auto& ref : obj.value("refs").toString().split(' ', Qt::SkipEmptyParts))
+            references[ref].append(obj.value("title").toString());
+    }
+    for (const auto& clause : clauses) {
+        if (clause.id.startsWith("FU.27") || clause.id.startsWith("FU.28")
+            || QStringList{"FU.10", "FU.13", "FU.14", "FU.15"}.contains(clause.id))
+            references[clause.id].append(billName);
+        if (clause.id.startsWith("TR.VI.") || clause.id.startsWith("TR.V.") || clause.id == "FU.34"
+            || clause.id == "FU.20" || clause.id == "TR.I.iv")
+            references[clause.id].append(districtName);
+        if (QStringList{"FU.9", "TR.II.i", "TR.II.ii", "TR.III.xxvi", "TR.III.lii", "TR.VII.ii", "TR.NOTE"}.contains(clause.id))
+            references[clause.id].append(electionName);
+        if (clause.id == "FU.40")
+            references[clause.id].append(federalFlagName);
+        if (clause.id == "TR.I.iv")
+            references[clause.id].append(republicFlagName);
+    }
+    auto* federal = new QTreeWidgetItem(navigation, {QStringLiteral("联邦同盟")});
+    auto* memberBranch = new QTreeWidgetItem(federal, {QStringLiteral("加盟州")});
+    auto* republic = new QTreeWidgetItem(memberBranch, {QStringLiteral("理想国")});
+    QJsonArray federalProcedures;
+    QJsonArray republicProcedures;
+    for (const auto& procedure : procedures) {
+        if (procedure.toObject().value("title").toString().startsWith(QStringLiteral("联邦")))
+            federalProcedures.append(procedure);
+        else
+            republicProcedures.append(procedure);
+    }
+    QVector<Clause> federalClauses;
+    QVector<Clause> republicClauses;
+    for (const auto& clause : clauses) {
+        if (clause.scope == "FU")
+            federalClauses.append(clause);
+        else
+            republicClauses.append(clause);
+    }
+    auto gameRoutes = std::make_shared<QMap<GameScreen, QTreeWidgetItem*>>();
+    QStringList memberNames{QStringLiteral("理想国")};
+    const auto members = readTable("federal_union/config/administrative_districts/member_states.csv", 6);
+    for (const auto& row : members) {
+        const auto name = displayName(row[0]);
+        if (!memberNames.contains(name))
+            memberNames.append(name);
+    }
+    const auto bind = [decks](QTreeWidgetItem* item, QWidget* widget, bool state) {
+        item->setData(0, payloadRole, decks->addWidget(widget));
+        item->setData(0, filterRole, state);
+        return item;
+    };
+    const auto addPage = [bind](QTreeWidgetItem* parent, const QString& title, QWidget* widget, bool state) {
+        return bind(new QTreeWidgetItem(parent, {title}), widget, state);
+    };
+    auto* federalSymbols = new SymbolsPage(true, decks);
+    auto* republicSymbols = new SymbolsPage(false, decks);
+    auto* federalSymbolsRoute = addPage(federal, QStringLiteral("联邦旗帜与徽章"), federalSymbols, false);
+    auto* republicSymbolsRoute = addPage(republic, QStringLiteral("州旗帜与徽章"), republicSymbols, true);
+    const OpenSymbol openSymbol = [=](Symbol symbol) {
+        const bool federalAsset = isFederalSymbol(symbol);
+        auto* gallery = federalAsset ? federalSymbols : republicSymbols;
+        if (gallery->select(symbol))
+            navigation->setCurrentItem(federalAsset ? federalSymbolsRoute : republicSymbolsRoute);
+    };
+    campaign_ = std::make_unique<CampaignViews>(save, [navigation, gameRoutes](GameScreen screen) {
+        if (auto* item = gameRoutes->value(screen))
+            navigation->setCurrentItem(item);
+    }, openSymbol, memberNames);
+    const auto addGame = [&](GameScreen screen, QTreeWidgetItem* parent, const QString& title, bool state) {
+        auto* item = title.isEmpty() ? bind(parent, campaign_->make(screen), state)
+                                     : addPage(parent, title, campaign_->make(screen), state);
+        gameRoutes->insert(screen, item);
+        return item;
+    };
+    addGame(GameScreen::FederalHome, federal, {}, false);
+    addGame(GameScreen::FederalElection, federal, QStringLiteral("联邦改选"), false);
+    addGame(GameScreen::FederalParliament, federal, QStringLiteral("联邦议会模拟"), false);
+    auto* billRoute = addPage(federal, billName, makeBillPage(clauses, save), false);
+    auto* districtRoute = bind(memberBranch, makeDistrictPage(districts), false);
+    addGame(GameScreen::RepublicHome, republic, {}, true);
+    addGame(GameScreen::RepublicElection, republic, QStringLiteral("州选举模拟"), true);
+    addGame(GameScreen::RepublicParliament, republic, QStringLiteral("州议会模拟"), true);
+    addGame(GameScreen::Cabinet, republic, QStringLiteral("总理与组阁"), true);
+    for (const auto& row : members) {
+        const auto name = displayName(row[0]);
+        if (name == QStringLiteral("理想国"))
+            continue;
+        auto* profile = new QWidget;
+        auto* details = new QVBoxLayout(profile);
+        details->addWidget(label(name, "pageTitle"));
+        details->addWidget(label(QStringLiteral("联邦同盟 / 加盟州"), "muted"));
+        details->addWidget(label(QStringLiteral("驻地 %1  ·  配置人口 %2").arg(displayValue(row[3]), localNumber(row[4]))));
+        details->addWidget(label(QStringLiteral("依联邦第 9 条参与联邦总统产生，依第 17–18 条参加联邦国会改选，由相关部级官员参与联邦理事会。")));
+        details->addWidget(label(QStringLiteral("州宪法和内部区划待各州资料补充。")));
+        auto* federalElection = new QPushButton(QStringLiteral("查看本届联邦国会代表"));
+        details->addWidget(federalElection);
+        details->addStretch();
+        QObject::connect(federalElection, &QPushButton::clicked, profile, [navigation, gameRoutes] {
+            navigation->setCurrentItem(gameRoutes->value(GameScreen::FederalElection));
+        });
+        addPage(memberBranch, name, profile, false);
+    }
+    auto* electionRoute = addPage(republic, electionName, makeElectionPage(save), true);
+    QComboBox* federalSelector = nullptr;
+    QComboBox* republicSelector = nullptr;
+    auto* federalReview = makeProcedurePage(federalProcedures, federalSelector, save);
+    auto* republicReview = makeProcedurePage(republicProcedures, republicSelector, save);
+    auto* federalReviewRoute = addPage(federal, QStringLiteral("联邦条款审查"), federalReview, false);
+    auto* republicReviewRoute = addPage(republic, QStringLiteral("州条款审查"), republicReview, true);
+    const auto open = [=](const QString& title) {
+        if (title == districtName)
+            navigation->setCurrentItem(districtRoute);
+        else if (title == billName)
+            navigation->setCurrentItem(billRoute);
+        else if (title == electionName)
+            navigation->setCurrentItem(electionRoute);
+        else if (title == federalFlagName)
+            openSymbol(Symbol::FederalFlag);
+        else if (title == republicFlagName)
+            openSymbol(Symbol::RepublicFlag);
+        else if (federalSelector->findText(title) >= 0) {
+            federalSelector->setCurrentText(title);
+            navigation->setCurrentItem(federalReviewRoute);
+        } else {
+            republicSelector->setCurrentText(title);
+            navigation->setCurrentItem(republicReviewRoute);
+        }
+    };
+    auto* fedConstitution = addPage(federal, QStringLiteral("联邦宪法"), makeClausePage(federalClauses, references, open, save), false);
+    auto* stateConstitution = addPage(republic, QStringLiteral("理想国州宪法"), makeClausePage(republicClauses, references, open, save), true);
+    addPage(federal, QStringLiteral("审查与剧本记录"), journalPage, false);
+    federal->removeChild(fedConstitution);
+    federal->insertChild(3, fedConstitution);
+    republic->removeChild(stateConstitution);
+    republic->insertChild(3, stateConstitution);
+    QObject::connect(navigation, &QTreeWidget::currentItemChanged, this, [decks, banners](QTreeWidgetItem* item, QTreeWidgetItem*) {
+        if (!item || !item->data(0, payloadRole).isValid())
+            return;
+        decks->setCurrentIndex(item->data(0, payloadRole).toInt());
+        banners->setCurrentIndex(item->data(0, filterRole).toBool() ? 1 : 0);
+    });
+    navigation->expandAll();
+    navigation->setCurrentItem(federal);
+    campaign_->refresh();
+
+    setStyleSheet(R"(
+        QMainWindow, QScrollArea, QScrollArea > QWidget > QWidget { background: #f4f5f6; }
+        QWidget { color: #182b3d; }
+        QWidget#banner { background: #162b54; border: 1px solid #c7a24b; border-radius: 9px; }
+        QWidget#banner QLabel { color: #f4f2ec; }
+        QLabel#identity { font-size: 20pt; font-weight: 700; }
+        QLabel#pageTitle { font-size: 17pt; font-weight: 700; }
+        QLabel#symbolTitle { font-size: 14pt; font-weight: 700; }
+        QLabel#muted { color: #4f6072; }
+        QLabel#result { color: #214e63; padding: 8px 0; }
+        QTreeWidget#navigation { padding: 10px 5px; background: #e9eef3; }
+        QTreeWidget#navigation::item { padding: 5px 4px; min-height: 18px; }
+        QTreeWidget#navigation::item:selected { background: #153650; color: #fff; }
+        QTreeWidget, QListWidget, QTextBrowser, QLineEdit, QPlainTextEdit, QComboBox, QSpinBox, QTableWidget {
+            background: #fff; border: 1px solid #bdcbd8; border-radius: 4px; padding: 5px;
+            selection-background-color: #194b68; selection-color: #fff;
+        }
+        QTextBrowser { padding: 18px; }
+        QScrollArea#symbolPreview, QScrollArea#symbolPreview > QWidget { background: #f4f2ec; }
+        QToolButton#symbolCard { background: #f4f2ec; border: 1px solid #cad4de; border-radius: 5px; padding: 6px; }
+        QToolButton#symbolCard:hover, QToolButton#symbolCard:focus { border-color: #a3833d; }
+        QPushButton { background: #153650; color: #fff; padding: 7px 12px; border: 1px solid #153650; border-radius: 4px; }
+        QPushButton:hover { background: #235672; }
+        QPushButton:disabled { color: #667583; background: #e5ebf0; border-color: #c6d1dc; }
+        QLineEdit:focus, QComboBox:focus, QPushButton:focus, QSpinBox:focus { border: 1px solid #ab781e; }
+        QGroupBox { border: 1px solid #cbd6e0; margin-top: 1em; padding: 7px; border-radius: 5px; }
+        QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0px 4px; font-weight: bold; }
+    )");
+    dataValid_ = validateData(districts, clauses, references, procedures) && validateSymbolResources()
+        && memberNames.size() == 9
+        && memberBranch->parent() == federal && republic->parent() == memberBranch
+        && fedConstitution->parent() == federal && stateConstitution->parent() == republic
+        && federalSymbolsRoute->parent() == federal && republicSymbolsRoute->parent() == republic
+        && gameRoutes->size() == 7;
+    if (!dataValid_)
+        qWarning("Validation failed. Loaded %d clauses and %d districts.",
+            static_cast<int>(clauses.size()), static_cast<int>(districts.districts.size()));
+}
+
+bool Desk::checkData() const
+{
+    return dataValid_;
+}
+
+Desk::~Desk() = default;

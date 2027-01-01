@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+马恩副公社 (Marne_Subprefecture_Commune),公社,副省会,马恩副（配置推定）,500000,马恩副省区 (Marne_Subprefecture_District)
+勒阿弗尔公社 (Le_Havre_Commune),公社,-,勒阿弗尔（配置推定）,1200000,马恩副省区 (Marne_Subprefecture_District)
+马恩公社 (Marne_Commune),公社,省会,马恩（配置推定）,700000,马恩副省区 (Marne_Subprefecture_District)

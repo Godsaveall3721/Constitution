@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+布尔诺副公社 (Brno_Subprefecture_Commune),公社,副省会,布尔诺副（配置推定）,500000,布尔诺副省区 (Brno_Subprefecture_District)
+布尔诺公社 (Brno_Commune),公社,-,布尔诺（配置推定）,800000,布尔诺副省区 (Brno_Subprefecture_District)
+1号公社 (Brno_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,布尔诺副省区 (Brno_Subprefecture_District)

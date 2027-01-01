@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+毕尔巴鄂副公社 (Bilbao_Subprefecture_Commune),公社,副省会,毕尔巴鄂副（配置推定）,500000,毕尔巴鄂副省区 (Bilbao_Subprefecture_District)
+毕尔巴鄂公社 (Bilbao_Commune),公社,-,毕尔巴鄂（配置推定）,800000,毕尔巴鄂副省区 (Bilbao_Subprefecture_District)
+1号公社 (Bilbao_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,毕尔巴鄂副省区 (Bilbao_Subprefecture_District)

@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+波尔多副公社 (Bordeaux_Subprefecture_Commune),公社,副省会,波尔多副（配置推定）,500000,波尔多副省区 (Bordeaux_Subprefecture_District)
+波尔多公社 (Bordeaux_Commune),公社,-,波尔多（配置推定）,1500000,波尔多副省区 (Bordeaux_Subprefecture_District)
+1号公社 (Bordeaux_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,波尔多副省区 (Bordeaux_Subprefecture_District)

@@ -1,0 +1,4 @@
+# name,kind,label,seat_name,population,parent
+苏黎世副公社 (Zurich_Subprefecture_Commune),公社,副省会,苏黎世副（配置推定）,500000,苏黎世副省区 (Zurich_Subprefecture_District)
+苏黎世公社 (Zurich_Commune),公社,-,苏黎世（配置推定）,1400000,苏黎世副省区 (Zurich_Subprefecture_District)
+1号公社 (Zurich_Subprefecture_District_1_Commune),公社,编号样本；名称与边界待核,-,500000,苏黎世副省区 (Zurich_Subprefecture_District)
