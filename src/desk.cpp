@@ -16,6 +16,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -56,6 +57,9 @@ const auto federalData = QStringLiteral("data/federal_union");
 const auto republicData = federalData + QStringLiteral("/member_states/the_republic");
 constexpr int payloadRole = Qt::UserRole;
 constexpr int filterRole = Qt::UserRole + 1;
+constexpr int stateBannerRole = Qt::UserRole + 2;
+constexpr int officeBannerRole = Qt::UserRole + 3;
+constexpr int noStateBanner = -1;
 const auto federalMembersMap = QStringLiteral("Federal_Member_States");
 const auto federalDistrictsMap = QStringLiteral("Federal_Districts");
 const auto federalTerritoriesMap = QStringLiteral("Federal_Overseas_Territories");
@@ -1414,17 +1418,38 @@ QWidget* makeJournal(Save& save)
     return page;
 }
 
-QWidget* flag(Symbol symbol, const QString& title, const QString& subtitle)
+QWidget* flagMount(const QPixmap& artwork, const QString& name)
+{
+    auto* mount = new QWidget;
+    mount->setObjectName("bannerFlagMount");
+    mount->setToolTip(name);
+    mount->setAttribute(Qt::WA_StyledBackground);
+    auto* mountLayout = new QHBoxLayout(mount);
+    mountLayout->setContentsMargins(4, 2, 6, 4);
+    auto* image = new ClothFlag(artwork, mount);
+    image->setAccessibleName(name);
+    mountLayout->addWidget(image);
+    return mount;
+}
+
+QWidget* flag(const QPixmap& artwork, const QString& title, const QString& subtitle)
 {
     auto* card = new QWidget;
     auto* layout = new QHBoxLayout(card);
-    auto* image = new ClothFlag(symbolThumbnail(symbol, QSize(312, 208)), card);
-    image->setAccessibleName(title + QStringLiteral("旗帜"));
-    auto* identity = new QVBoxLayout;
-    identity->addWidget(label(title, "identity"));
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(14);
+    auto* copy = new QWidget(card);
+    auto* identity = new QVBoxLayout(copy);
+    identity->setContentsMargins(0, 0, 0, 0);
+    identity->setSpacing(3);
+    identity->addStretch();
+    auto* name = label(title, "identity");
+    name->setWordWrap(false);
+    identity->addWidget(name);
     identity->addWidget(label(subtitle, "muted"));
-    layout->addWidget(image);
-    layout->addLayout(identity, 1);
+    identity->addStretch();
+    layout->addWidget(flagMount(artwork, title + QStringLiteral("旗帜")), 0, Qt::AlignVCenter);
+    layout->addWidget(copy, 1);
     return card;
 }
 
@@ -1470,10 +1495,33 @@ Desk::Desk()
     auto* banner = new QWidget;
     banner->setObjectName("banner");
     auto* identity = new QHBoxLayout(banner);
-    auto* banners = new QStackedWidget;
-    banners->addWidget(flag(Symbol::FederalFlag, QStringLiteral("联邦同盟"), QStringLiteral("Federal Union · 罗马")));
-    banners->addWidget(flag(Symbol::RepublicFlag, QStringLiteral("理想国"), QStringLiteral("联邦同盟 / 加盟州 / The Republic · 雅典")));
-    identity->addWidget(banners, 1);
+    identity->setContentsMargins(18, 9, 18, 9);
+    identity->setSpacing(20);
+    identity->addWidget(flag(symbolThumbnail(Symbol::FederalFlag, QSize(312, 208)),
+        QStringLiteral("联邦同盟"), QStringLiteral("Federal Union · 罗马")), 1);
+    const auto addDivider = [banner, identity] {
+        auto* divider = new QWidget(banner);
+        divider->setObjectName("bannerDivider");
+        divider->setAttribute(Qt::WA_StyledBackground);
+        divider->setFixedSize(1, 46);
+        identity->addWidget(divider, 0, Qt::AlignVCenter);
+        return divider;
+    };
+    auto* stateDivider = addDivider();
+    auto* stateBanners = new QStackedWidget;
+    const int republicBanner = stateBanners->addWidget(flag(symbolThumbnail(Symbol::RepublicFlag, QSize(312, 208)),
+        QStringLiteral("理想国"), QStringLiteral("加盟州 · The Republic · 雅典")));
+    identity->addWidget(stateBanners, 1);
+    auto* officeDivider = addDivider();
+    auto* officeBanners = new QStackedWidget;
+    const auto addOfficeFlag = [officeBanners](Symbol symbol, const QString& name) {
+        return officeBanners->addWidget(flagMount(symbolThumbnail(symbol, QSize(312, 208)), name));
+    };
+    const int federalPresidentBanner = addOfficeFlag(Symbol::FederalPresidentFlag, QStringLiteral("联邦总统旗帜"));
+    const int republicPresidentBanner = addOfficeFlag(Symbol::RepublicPresidentFlag, QStringLiteral("州总统旗帜"));
+    const int premierBanner = addOfficeFlag(Symbol::RepublicPremierFlag, QStringLiteral("州总理旗帜"));
+    const int parliamentBanner = addOfficeFlag(Symbol::RepublicParliamentFlag, QStringLiteral("州议会旗帜"));
+    identity->addWidget(officeBanners, 0, Qt::AlignVCenter);
     layout->addWidget(banner);
     auto* desk = new QSplitter;
     auto* navigation = new QTreeWidget;
@@ -1504,6 +1552,9 @@ Desk::Desk()
     const QString electionName = QStringLiteral("选举计票工具");
     const QString federalElectionName = QStringLiteral("联邦改选");
     const QString republicElectionName = QStringLiteral("州选举模拟");
+    const QString federalPresidentName = QStringLiteral("联邦总统模拟");
+    const QString republicPresidentName = QStringLiteral("州总统模拟");
+    const QString governmentName = QStringLiteral("政府模拟");
     const QString federalFlagName = QStringLiteral("联邦同盟旗");
     const QString republicFlagName = QStringLiteral("理想国州旗");
     for (const auto& procedure : procedures) {
@@ -1524,6 +1575,12 @@ Desk::Desk()
             references[clause.id].append(federalElectionName);
         if (clause.id == "TR.VII.i")
             references[clause.id].append(republicElectionName);
+        if (QStringList{"FU.1", "FU.8", "FU.9", "FU.15"}.contains(clause.id))
+            references[clause.id].append(federalPresidentName);
+        if (QStringList{"TR.II.i", "TR.II.ii", "TR.II.x", "TR.III.xli"}.contains(clause.id))
+            references[clause.id].append(republicPresidentName);
+        if (QStringList{"TR.II.i", "TR.III.xiii", "TR.III.xiv", "TR.III.lii"}.contains(clause.id))
+            references[clause.id].append(governmentName);
         if (clause.id == "FU.40")
             references[clause.id].append(federalFlagName);
         if (clause.id == "TR.I.iv")
@@ -1584,18 +1641,19 @@ Desk::Desk()
         chamberReferences.append(chamber.value(2));
     }
     legislatureValid = legislatureValid && chamberRows.isEmpty();
-    const auto bind = [decks](QTreeWidgetItem* item, QWidget* widget, bool state) {
+    const auto bind = [decks](QTreeWidgetItem* item, QWidget* widget, int banner) {
         item->setData(0, payloadRole, decks->addWidget(widget));
-        item->setData(0, filterRole, state);
+        if (banner != noStateBanner)
+            item->setData(0, stateBannerRole, banner);
         return item;
     };
-    const auto addPage = [bind](QTreeWidgetItem* parent, const QString& title, QWidget* widget, bool state) {
-        return bind(new QTreeWidgetItem(parent, {title}), widget, state);
+    const auto addPage = [bind](QTreeWidgetItem* parent, const QString& title, QWidget* widget, int banner) {
+        return bind(new QTreeWidgetItem(parent, {title}), widget, banner);
     };
     auto* federalSymbols = new SymbolsPage(true, decks);
     auto* republicSymbols = new SymbolsPage(false, decks);
-    auto* federalSymbolsRoute = addPage(federal, QStringLiteral("联邦旗帜与徽章"), federalSymbols, false);
-    auto* republicSymbolsRoute = addPage(republic, QStringLiteral("州旗帜与徽章"), republicSymbols, true);
+    auto* federalSymbolsRoute = addPage(federal, QStringLiteral("联邦旗帜与徽章"), federalSymbols, noStateBanner);
+    auto* republicSymbolsRoute = addPage(republic, QStringLiteral("州旗帜与徽章"), republicSymbols, republicBanner);
     const OpenSymbol openSymbol = [=](Symbol symbol) {
         const bool federalAsset = isFederalSymbol(symbol);
         auto* gallery = federalAsset ? federalSymbols : republicSymbols;
@@ -1606,72 +1664,102 @@ Desk::Desk()
         if (auto* item = gameRoutes->value(screen))
             navigation->setCurrentItem(item);
     }, openSymbol, memberNames, legislature, chamberReferences);
-    const auto addGame = [&](GameScreen screen, QTreeWidgetItem* parent, const QString& title, bool state) {
-        auto* item = title.isEmpty() ? bind(parent, campaign_->make(screen), state)
-                                     : addPage(parent, title, campaign_->make(screen), state);
+    const auto addGame = [&](GameScreen screen, QTreeWidgetItem* parent, const QString& title, int banner) {
+        auto* item = title.isEmpty() ? bind(parent, campaign_->make(screen), banner)
+                                     : addPage(parent, title, campaign_->make(screen), banner);
         gameRoutes->insert(screen, item);
         return item;
+        return item;
     };
-    addGame(GameScreen::FederalHome, federal, {}, false);
-    addGame(GameScreen::FederalElection, federal, federalElectionName, false);
-    addGame(GameScreen::FederalParliament, federal, QStringLiteral("联邦议会模拟"), false);
-    auto* billRoute = addPage(federal, billName, makeBillPage(clauses, save), false);
+    addGame(GameScreen::FederalHome, federal, {}, noStateBanner);
+    addGame(GameScreen::FederalElection, federal, federalElectionName, noStateBanner);
+    addGame(GameScreen::FederalParliament, federal, QStringLiteral("联邦议会模拟"), noStateBanner);
+    addGame(GameScreen::FederalPresident, federal, federalPresidentName, noStateBanner)
+        ->setData(0, officeBannerRole, federalPresidentBanner);
+    auto* billRoute = addPage(federal, billName, makeBillPage(clauses, save), noStateBanner);
     DistrictMap::Select selectDistrict;
-    auto* districtRoute = addPage(federal, districtName, makeDistrictPage(districts, selectDistrict), false);
+    auto* districtRoute = addPage(federal, districtName, makeDistrictPage(districts, selectDistrict), noStateBanner);
     memberBranch->setData(0, payloadRole, districtRoute->data(0, payloadRole));
-    memberBranch->setData(0, filterRole, false);
-    addGame(GameScreen::RepublicHome, republic, {}, true);
-    addGame(GameScreen::RepublicElection, republic, republicElectionName, true);
-    addGame(GameScreen::RepublicParliament, republic, QStringLiteral("州议会模拟"), true);
-    addGame(GameScreen::Cabinet, republic, QStringLiteral("总理与组阁"), true);
+    addGame(GameScreen::RepublicHome, republic, {}, republicBanner);
+    addGame(GameScreen::RepublicElection, republic, republicElectionName, republicBanner);
+    addGame(GameScreen::RepublicParliament, republic, QStringLiteral("州议会模拟"), republicBanner)
+        ->setData(0, officeBannerRole, parliamentBanner);
+    addGame(GameScreen::RepublicPresident, republic, republicPresidentName, republicBanner)
+        ->setData(0, officeBannerRole, republicPresidentBanner);
+    auto* governmentRoute = addGame(GameScreen::Government, republic, governmentName, republicBanner);
     for (const auto& row : members) {
         const auto name = displayName(row[0]);
         if (name == QStringLiteral("理想国"))
             continue;
         const auto state = stableId(row[0]);
         const auto reference = districts.profiles.value(state);
+        auto* scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
         auto* profile = new QWidget;
+        scroll->setWidget(profile);
         auto* details = new QVBoxLayout(profile);
+        details->setContentsMargins(17, 14, 17, 16);
+        details->setSpacing(12);
         details->addWidget(label(name, "pageTitle"));
         details->addWidget(label(QStringLiteral("联邦同盟 / 加盟州"), "muted"));
+
         QString asset = state;
         asset.chop(QStringLiteral("_State").size());
         const auto directory = asset.toLower();
         const auto basename = QString(directory).replace('_', '-');
         const QPixmap flagImage(QString(resource) + "assets/" + directory + '/' + basename + "-flag.png");
-        if (!flagImage.isNull()) {
-            auto* flagPreview = new ClothFlag(flagImage.scaled(492, 330, Qt::KeepAspectRatio, Qt::SmoothTransformation), profile);
-            flagPreview->setFixedSize(164, 110);
-            flagPreview->setAccessibleName(name + QStringLiteral("州旗"));
-            details->addWidget(flagPreview, 0, Qt::AlignLeft);
-        }
-        details->addWidget(label(QStringLiteral("参考驻地 %1  ·  配置人口 %2")
-            .arg(displayValue(reference.value(1)), localNumber(row[4]))));
-        if (!reference.isEmpty())
-            details->addWidget(label(reference[2]));
+        const auto seat = displayValue(reference.value(1));
+        const int stateBanner = stateBanners->addWidget(flag(flagImage.scaled(312, 208, Qt::KeepAspectRatio, Qt::SmoothTransformation),
+            name, QStringLiteral("加盟州 · 驻地 %1").arg(seat)));
+        if (!flagImage.isNull())
+            details->addWidget(flagPreviewCard(flagImage, name + QStringLiteral("州旗")), 0, Qt::AlignLeft);
+
+        auto* basic = new QGroupBox(QStringLiteral("基本信息"));
+        basic->setObjectName("overviewInfo");
+        auto* info = new QGridLayout(basic);
+        info->setColumnStretch(1, 1);
+        info->setHorizontalSpacing(14);
+        info->setVerticalSpacing(8);
+        int infoRow = 0;
+        const auto addInfo = [&](const QString& heading, const QString& value) {
+            auto* description = label(value);
+            description->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+            info->addWidget(new QLabel(heading), infoRow, 0, Qt::AlignLeft | Qt::AlignTop);
+            info->addWidget(description, infoRow, 1);
+            ++infoRow;
+        };
+        addInfo(QStringLiteral("参考驻地"), seat);
+        addInfo(QStringLiteral("配置人口"), localNumber(row[4]));
+        if (!reference.value(2).isEmpty())
+            addInfo(QStringLiteral("区划"), reference[2]);
+        addInfo(QStringLiteral("联邦职权"), QStringLiteral("参与联邦总统选举和联邦国会改选，由相关部级官员参加联邦理事会。"));
+        details->addWidget(basic);
+
+        auto* actions = new QHBoxLayout;
         auto* showDistricts = new QPushButton(QStringLiteral("在地图中查看区划"));
-        details->addWidget(showDistricts);
+        actions->addWidget(showDistricts);
         QObject::connect(showDistricts, &QPushButton::clicked, profile,
             [navigation, districtRoute, selectDistrict, state] {
                 navigation->setCurrentItem(districtRoute);
                 selectDistrict(state);
             });
-        details->addWidget(label(QStringLiteral("依联邦第 9 条参与联邦总统产生，依第 17–18 条参加联邦国会改选，由相关部级官员参与联邦理事会。")));
         auto* federalElection = new QPushButton(QStringLiteral("查看本届联邦国会代表"));
-        details->addWidget(federalElection);
+        actions->addWidget(federalElection);
+        actions->addStretch();
+        details->addLayout(actions);
         details->addStretch();
         QObject::connect(federalElection, &QPushButton::clicked, profile, [navigation, gameRoutes] {
             navigation->setCurrentItem(gameRoutes->value(GameScreen::FederalElection));
         });
-        addPage(memberBranch, name, profile, false);
+        addPage(memberBranch, name, scroll, stateBanner);
     }
-    auto* electionRoute = addPage(republic, electionName, makeElectionPage(save), true);
+    auto* electionRoute = addPage(republic, electionName, makeElectionPage(save), republicBanner);
     QComboBox* federalSelector = nullptr;
     QComboBox* republicSelector = nullptr;
     auto* federalReview = makeProcedurePage(federalProcedures, federalSelector, save);
     auto* republicReview = makeProcedurePage(republicProcedures, republicSelector, save);
-    auto* federalReviewRoute = addPage(federal, QStringLiteral("联邦条款审查"), federalReview, false);
-    auto* republicReviewRoute = addPage(republic, QStringLiteral("州条款审查"), republicReview, true);
+    auto* federalReviewRoute = addPage(federal, QStringLiteral("联邦条款审查"), federalReview, noStateBanner);
+    auto* republicReviewRoute = addPage(republic, QStringLiteral("州条款审查"), republicReview, republicBanner);
     const auto open = [=](const QString& title) {
         if (title == districtName)
             navigation->setCurrentItem(districtRoute);
@@ -1683,6 +1771,12 @@ Desk::Desk()
             navigation->setCurrentItem(gameRoutes->value(GameScreen::FederalElection));
         else if (title == republicElectionName)
             navigation->setCurrentItem(gameRoutes->value(GameScreen::RepublicElection));
+        else if (title == federalPresidentName)
+            navigation->setCurrentItem(gameRoutes->value(GameScreen::FederalPresident));
+        else if (title == republicPresidentName)
+            navigation->setCurrentItem(gameRoutes->value(GameScreen::RepublicPresident));
+        else if (title == governmentName)
+            navigation->setCurrentItem(gameRoutes->value(GameScreen::Government));
         else if (title == federalFlagName)
             openSymbol(Symbol::FederalFlag);
         else if (title == republicFlagName)
@@ -1695,18 +1789,32 @@ Desk::Desk()
             navigation->setCurrentItem(republicReviewRoute);
         }
     };
-    auto* fedConstitution = addPage(federal, QStringLiteral("联邦宪法"), makeClausePage(federalClauses, references, open, save), false);
-    auto* stateConstitution = addPage(republic, QStringLiteral("理想国州宪法"), makeClausePage(republicClauses, references, open, save), true);
-    addPage(federal, QStringLiteral("审查与剧本记录"), journalPage, false);
+    auto* fedConstitution = addPage(federal, QStringLiteral("联邦宪法"), makeClausePage(federalClauses, references, open, save), noStateBanner);
+    auto* stateConstitution = addPage(republic, QStringLiteral("理想国州宪法"), makeClausePage(republicClauses, references, open, save), republicBanner);
+    addPage(federal, QStringLiteral("审查与剧本记录"), journalPage, noStateBanner);
     federal->removeChild(fedConstitution);
     federal->insertChild(3, fedConstitution);
     republic->removeChild(stateConstitution);
     republic->insertChild(3, stateConstitution);
-    QObject::connect(navigation, &QTreeWidget::currentItemChanged, this, [decks, banners](QTreeWidgetItem* item, QTreeWidgetItem*) {
+    QObject::connect(navigation, &QTreeWidget::currentItemChanged, this,
+        [=](QTreeWidgetItem* item, QTreeWidgetItem*) {
         if (!item || !item->data(0, payloadRole).isValid())
             return;
         decks->setCurrentIndex(item->data(0, payloadRole).toInt());
-        banners->setCurrentIndex(item->data(0, filterRole).toBool() ? 1 : 0);
+        const auto state = item->data(0, stateBannerRole);
+        if (state.isValid())
+            stateBanners->setCurrentIndex(state.toInt());
+        stateBanners->setVisible(state.isValid());
+        stateDivider->setVisible(state.isValid());
+
+        auto office = item->data(0, officeBannerRole);
+        if (item == governmentRoute)
+            office = campaign_->presidentHeadsGovernment() ? republicPresidentBanner : premierBanner;
+        if (office.isValid())
+            officeBanners->setCurrentIndex(office.toInt());
+        identity->setSpacing(state.isValid() && office.isValid() ? 10 : 20);
+        officeBanners->setVisible(office.isValid());
+        officeDivider->setVisible(office.isValid());
     });
     navigation->expandAll();
     navigation->setCurrentItem(federal);
@@ -1717,6 +1825,12 @@ Desk::Desk()
         QWidget { color: #182b3d; }
         QWidget#banner { background: #162b54; border: 1px solid #c7a24b; border-radius: 9px; }
         QWidget#banner QLabel { color: #f4f2ec; }
+        QWidget#bannerDivider { background: #697c98; }
+        QWidget#bannerFlagMount {
+            background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1, stop: 0 #8191a8, stop: 1 #566b86);
+            border: 1px solid #95a5b9;
+            border-radius: 6px;
+        }
         QLabel#identity { font-size: 20pt; font-weight: 700; }
         QLabel#pageTitle { font-size: 17pt; font-weight: 700; }
         QLabel#symbolTitle { font-size: 14pt; font-weight: 700; }
@@ -1729,6 +1843,7 @@ Desk::Desk()
             background: #fff; border: 1px solid #bdcbd8; border-radius: 4px; padding: 5px;
             selection-background-color: #194b68; selection-color: #fff;
         }
+        QTableWidget#officeSeatTable { background: transparent; alternate-background-color: rgba(225, 231, 238, 150); }
         QTextBrowser { padding: 18px; }
         QScrollArea#symbolPreview, QScrollArea#symbolPreview > QWidget { background: #f4f2ec; }
         QToolButton#symbolCard { background: #f4f2ec; border: 1px solid #cad4de; border-radius: 5px; padding: 6px; }
@@ -1745,7 +1860,7 @@ Desk::Desk()
         && memberBranch->parent() == federal && republic->parent() == memberBranch
         && fedConstitution->parent() == federal && stateConstitution->parent() == republic
         && federalSymbolsRoute->parent() == federal && republicSymbolsRoute->parent() == republic
-        && gameRoutes->size() == 7;
+        && gameRoutes->size() == static_cast<int>(GameScreen::Count);
     if (!dataValid_)
         qWarning("Validation failed. Loaded %d clauses and %d districts.",
             static_cast<int>(clauses.size()), static_cast<int>(districts.districts.size()));

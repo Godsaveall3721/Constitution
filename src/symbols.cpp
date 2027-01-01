@@ -55,6 +55,18 @@ QString resourcePath(Symbol symbol)
     return QStringLiteral(":/constitution/assets/") + entry(symbol).relativePath;
 }
 
+QToolButton* symbolCard(const QPixmap& thumbnail, const QString& title, QWidget* parent = nullptr)
+{
+    auto* button = new QToolButton(parent);
+    button->setObjectName("symbolCard");
+    button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    button->setIcon(QIcon(thumbnail));
+    button->setIconSize(QSize(144, 76));
+    button->setText(title);
+    button->setToolTip(QStringLiteral("查看原图 - %1").arg(title));
+    return button;
+}
+
 } // namespace
 
 class SymbolPreview : public QScrollArea {
@@ -132,18 +144,38 @@ QWidget* symbolPreviews(std::initializer_list<Symbol> symbols, const OpenSymbol&
     auto* layout = new QHBoxLayout(strip);
     layout->setContentsMargins(0, 0, 0, 0);
     for (const auto symbol : symbols) {
-        auto* button = new QToolButton(strip);
-        button->setObjectName("symbolCard");
-        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        button->setIcon(QIcon(symbolThumbnail(symbol, QSize(192, 96))));
-        button->setIconSize(QSize(144, 76));
-        button->setText(entry(symbol).title);
-        button->setToolTip(QStringLiteral("查看原图 - %1").arg(entry(symbol).title));
+        auto* button = symbolCard(symbolThumbnail(symbol, QSize(192, 96)), entry(symbol).title, strip);
         QObject::connect(button, &QToolButton::clicked, strip, [open, symbol] { open(symbol); });
         layout->addWidget(button);
     }
     layout->addStretch();
     return strip;
+}
+
+QWidget* flagPreviewCard(const QPixmap& image, const QString& title)
+{
+    auto* button = symbolCard(image.scaled(192, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation), title);
+    QObject::connect(button, &QToolButton::clicked, button, [=] {
+        auto* dialog = new QDialog(button);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowTitle(title);
+        auto* layout = new QVBoxLayout(dialog);
+        auto* preview = new SymbolPreview(dialog);
+        preview->setImage(image, title);
+        layout->addWidget(preview, 1);
+        auto* controls = new QHBoxLayout;
+        auto* fit = new QPushButton(QStringLiteral("适应窗口"));
+        auto* original = new QPushButton(QStringLiteral("原始像素"));
+        controls->addWidget(fit);
+        controls->addWidget(original);
+        controls->addStretch();
+        layout->addLayout(controls);
+        QObject::connect(fit, &QPushButton::clicked, preview, [=] { preview->setOriginalSize(false); });
+        QObject::connect(original, &QPushButton::clicked, preview, [=] { preview->setOriginalSize(true); });
+        dialog->resize(720, 540);
+        dialog->show();
+    });
+    return button;
 }
 
 bool validateSymbolResources()

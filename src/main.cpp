@@ -6,18 +6,41 @@
 #include <QLabel>
 #include <QTreeWidget>
 
+#include <algorithm>
+
 namespace {
 
 bool checkOverviewLayout(Desk& desk)
 {
     auto* navigation = desk.findChild<QTreeWidget*>("navigation");
-    if (!navigation)
+    auto* banner = desk.findChild<QWidget*>("banner");
+    if (!navigation || !banner)
         return false;
 
     const auto boxes = desk.findChildren<QGroupBox*>("overviewInfo");
+    const auto flags = banner->findChildren<QWidget*>("clothFlag");
+    const auto captions = banner->findChildren<QLabel*>();
+    const auto backdrops = desk.findChildren<QWidget*>("officeBackdrop");
     desk.show();
     const int normalWidth = desk.width();
-    for (const auto& page : {QStringLiteral("联邦同盟"), QStringLiteral("理想国")}) {
+    struct Selection { QString page; QString state; QString office; };
+    QList<Selection> selections{
+        {QStringLiteral("联邦同盟"), {}, {}},
+        {QStringLiteral("理想国"), QStringLiteral("理想国"), {}},
+        {QStringLiteral("马耳他"), QStringLiteral("马耳他"), {}},
+        {QStringLiteral("联邦总统模拟"), {}, QStringLiteral("联邦总统")},
+        {QStringLiteral("州议会模拟"), QStringLiteral("理想国"), QStringLiteral("州议会")},
+        {QStringLiteral("州总统模拟"), QStringLiteral("理想国"), QStringLiteral("州总统")},
+        {QStringLiteral("联邦同盟"), {}, {}},
+    };
+    const auto members = navigation->findItems(QStringLiteral("加盟州"), Qt::MatchExactly | Qt::MatchRecursive);
+    if (members.size() != 1)
+        return false;
+    for (int i = 0; i < members.first()->childCount(); ++i) {
+        const auto name = members.first()->child(i)->text(0);
+        selections.append(Selection{name, name, {}});
+    }
+    for (const auto& [page, state, office] : selections) {
         const auto matches = navigation->findItems(page, Qt::MatchExactly | Qt::MatchRecursive);
         if (matches.size() != 1)
             return false;
@@ -25,6 +48,30 @@ bool checkOverviewLayout(Desk& desk)
         for (const int width : {desk.minimumWidth(), normalWidth}) {
             desk.resize(width, desk.minimumHeight());
             QApplication::processEvents();
+            QStringList visibleFlags;
+            for (const auto* flag : flags) {
+                if (flag->isVisible())
+                    visibleFlags.append(flag->accessibleName());
+            }
+            QStringList expectedFlags{QStringLiteral("联邦同盟旗帜")};
+            if (!state.isEmpty())
+                expectedFlags.append(state + QStringLiteral("旗帜"));
+            if (!office.isEmpty())
+                expectedFlags.append(office + QStringLiteral("旗帜"));
+            if (visibleFlags != expectedFlags) {
+                qWarning("Unexpected overview flags for %s.", qPrintable(page));
+                return false;
+            }
+            for (const auto* caption : captions) {
+                if (!caption->isVisible())
+                    continue;
+                const bool clipped = caption->wordWrap() ? caption->height() < caption->heightForWidth(caption->width())
+                                                          : caption->width() < caption->minimumSizeHint().width();
+                if (clipped) {
+                    qWarning("Banner text is clipped at width %d: %s", width, qPrintable(caption->text()));
+                    return false;
+                }
+            }
             int descriptions = 0;
             for (const auto* box : boxes) {
                 if (!box->isVisible())
@@ -39,7 +86,12 @@ bool checkOverviewLayout(Desk& desk)
                     }
                 }
             }
-            if (descriptions == 0)
+            if (office.isEmpty() && descriptions == 0)
+                return false;
+            const auto visibleBackdrop = std::any_of(backdrops.cbegin(), backdrops.cend(), [](const QWidget* backdrop) {
+                return backdrop->isVisible();
+            });
+            if (visibleBackdrop != !office.isEmpty())
                 return false;
         }
     }

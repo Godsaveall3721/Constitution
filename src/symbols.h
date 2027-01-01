@@ -29,6 +29,7 @@ using OpenSymbol = std::function<void(Symbol)>;
 bool isFederalSymbol(Symbol symbol);
 QPixmap symbolThumbnail(Symbol symbol, const QSize& size);
 QWidget* symbolPreviews(std::initializer_list<Symbol> symbols, const OpenSymbol& open);
+QWidget* flagPreviewCard(const QPixmap& image, const QString& title);
 bool validateSymbolResources();
 
 class SymbolsPage : public QWidget {
