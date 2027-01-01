@@ -24,14 +24,16 @@ if(CONSTITUTION_BUILD_GUI)
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
     set(CMAKE_AUTORCC ON)
 
+    set(federal_data "data/federal_union")
+    set(republic_data "${federal_data}/member_states/the_republic")
     file(GLOB_RECURSE district_tables CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
-        "federal_union/config/administrative_districts/*.csv"
-        "the_republic/config/administrative_districts/*.csv"
-        "the_republic/config/electoral_districts/nation/region/*/Canton_Constituencies.csv"
+        "${federal_data}/administrative_districts/*.csv"
+        "${republic_data}/administrative_districts/*.csv"
+        "${republic_data}/electoral_districts/nation/region/*/Canton_Constituencies.csv"
     )
     file(GLOB_RECURSE symbol_assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "assets/*.png")
-    list(APPEND district_tables README.md federal_union/config/nation.csv the_republic/config/nation.csv
-        data/procedures.json "assets/heraldry-guidelines.md")
+    list(APPEND district_tables README.md "${federal_data}/nation.csv" "${republic_data}/nation.csv"
+        data/procedures.json data/map_land.json data/district_map_points.csv "assets/heraldry-guidelines.md")
     list(APPEND district_tables ${symbol_assets})
     set(resources "<RCC><qresource prefix=\"/constitution\">\n")
     foreach(path IN LISTS district_tables)
@@ -40,7 +42,7 @@ if(CONSTITUTION_BUILD_GUI)
     string(APPEND resources "</qresource></RCC>\n")
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/constitution_data.qrc" CONTENT "${resources}" @ONLY)
 
-    add_executable(Constitution src/main.cpp src/desk.cpp src/campaign_view.cpp src/symbols.cpp
+    add_executable(Constitution src/main.cpp src/desk.cpp src/campaign_view.cpp src/symbols.cpp src/district_map.cpp
         "${CMAKE_CURRENT_BINARY_DIR}/constitution_data.qrc")
     target_link_libraries(Constitution PRIVATE Qt${QT_VERSION_MAJOR}::Widgets constitution_rules)
     if(BUILD_TESTING)

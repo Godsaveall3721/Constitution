@@ -1,5 +1,6 @@
 #include "desk.h"
 #include "campaign_view.h"
+#include "district_map.h"
 #include "rules.h"
 #include "symbols.h"
 
@@ -34,16 +35,20 @@
 #include <QStackedWidget>
 #include <QTextBrowser>
 #include <QTreeWidget>
+#include <QUrl>
 #include <QVariant>
 #include <QVector>
 #include <QVBoxLayout>
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace {
 
 constexpr auto resource = ":/constitution/";
+const auto federalData = QStringLiteral("data/federal_union");
+const auto republicData = federalData + QStringLiteral("/member_states/the_republic");
 constexpr int payloadRole = Qt::UserRole;
 constexpr int filterRole = Qt::UserRole + 1;
 
@@ -149,6 +154,14 @@ struct Clause {
 
 QVector<Clause> readClauses()
 {
+    const auto document = readResource("README.md");
+    const auto marker = QStringLiteral("<!-- constitution-start -->");
+    const auto start = document.indexOf(marker);
+    if (start < 0) {
+        qWarning("Missing constitution section in README.md.");
+        return {};
+    }
+
     static const QRegularExpression federal(R"(^([0-9]+)\.\s*(.+)$)");
     static const QRegularExpression subject(R"(^([A-Z]{1,2})\.\s*(.+)$)");
     static const QRegularExpression title(R"(^([IVX]+)\s+(.+)$)");
@@ -160,7 +173,7 @@ QVector<Clause> readClauses()
     QString section = QStringLiteral("序言");
     QString lastId;
     bool afterword = false;
-    for (const QString& raw : readResource("README.md").split(QChar('\n'))) {
+    for (const QString& raw : document.mid(start + marker.size()).split(QChar('\n'))) {
         const QString line = raw.trimmed();
         if (line.isEmpty() || line.startsWith(QStringLiteral("《")))
             continue;
@@ -239,8 +252,22 @@ void attachSearch(QLineEdit* search, QTreeWidget* tree)
 struct DistrictData {
     QMap<QString, QStringList> districts;
     QMap<QString, QMap<QString, QSet<QString>>> cantons;
+    QVector<DistrictMapPoint> mapPoints;
+    QPainterPath basemap;
     bool valid = true;
 };
+
+std::optional<DistrictMapPoint::Kind> mapKind(const QString& kind)
+{
+    using Kind = DistrictMapPoint::Kind;
+    static const QMap<QString, Kind> kinds{
+        {QStringLiteral("加盟州"), Kind::Member}, {QStringLiteral("联邦直辖区"), Kind::FederalDistrict},
+        {QStringLiteral("联邦海外属地"), Kind::Territory}, {QStringLiteral("大区"), Kind::Region},
+        {QStringLiteral("省"), Kind::Province}, {QStringLiteral("广域市"), Kind::City}
+    };
+    const auto match = kinds.constFind(kind);
+    return match == kinds.cend() ? std::nullopt : std::optional<Kind>(*match);
+}
 
 DistrictData readDistricts()
 {
@@ -256,14 +283,14 @@ DistrictData readDistricts()
             data.districts.insert(id, row);
         }
     };
-    add("federal_union/config/nation.csv");
-    for (const QString entity : {QString("federal_union"), QString("the_republic")}) {
-        QDirIterator files(QString(resource) + entity + "/config/administrative_districts",
+    add(federalData + "/nation.csv");
+    for (const auto& entity : {federalData, republicData}) {
+        QDirIterator files(QString(resource) + entity + "/administrative_districts",
                            {"*.csv"}, QDir::Files, QDirIterator::Subdirectories);
         while (files.hasNext())
             add(files.next());
     }
-    QDirIterator election(QString(resource) + "the_republic/config/electoral_districts", {"Canton_Constituencies.csv"},
+    QDirIterator election(QString(resource) + republicData + "/electoral_districts", {"Canton_Constituencies.csv"},
                           QDir::Files, QDirIterator::Subdirectories);
     while (election.hasNext()) {
         for (const auto& row : readTable(election.next(), 7)) {
@@ -277,6 +304,31 @@ DistrictData readDistricts()
         if (it.key() != "Federal_Union" && !data.districts.contains(parent))
             data.valid = false;
     }
+    data.basemap = readDistrictBasemap();
+    QSet<QString> located;
+    for (const auto& row : readTable("data/district_map_points.csv", 3)) {
+        const auto district = data.districts.value(row[0]);
+        const auto kind = mapKind(district.value(1));
+        bool xValid = false;
+        bool yValid = false;
+        const double x = row[1].toDouble(&xValid);
+        const double y = row[2].toDouble(&yValid);
+        if (!kind || !xValid || !yValid || !(x >= -180 && x <= 180 && y >= -90 && y <= 90)
+            || located.contains(row[0])) {
+            qWarning("Invalid district map point: %s", qPrintable(row[0]));
+            data.valid = false;
+            continue;
+        }
+        located.insert(row[0]);
+        data.mapPoints.append(DistrictMapPoint{row[0], displayName(district[0]), QPointF(x, -y), *kind});
+    }
+    for (auto it = data.districts.cbegin(); it != data.districts.cend(); ++it) {
+        if (mapKind(it.value()[1]) && !located.contains(it.key())) {
+            qWarning("Missing district map point: %s", qPrintable(it.key()));
+            data.valid = false;
+        }
+    }
+    data.valid = data.valid && !data.basemap.isEmpty();
     return data;
 }
 
@@ -289,13 +341,20 @@ QWidget* makeDistrictPage(const DistrictData& data)
     layout->addWidget(search);
     auto* splitter = new QSplitter;
     auto* tree = new QTreeWidget;
+    tree->setObjectName("districtTree");
     tree->setHeaderLabels({QStringLiteral("行政区划"), QStringLiteral("类别")});
+    tree->header()->setStretchLastSection(false);
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     tree->setUniformRowHeights(true);
     auto* detail = new QTextBrowser;
+    detail->setObjectName("districtDetail");
+    detail->setOpenLinks(false);
+    auto* right = new QSplitter(Qt::Vertical);
     splitter->addWidget(tree);
-    splitter->addWidget(detail);
-    splitter->setSizes({545, 500});
+    splitter->addWidget(right);
+    splitter->setSizes({270, 730});
+    splitter->setStretchFactor(1, 1);
     layout->addWidget(splitter, 1);
 
     QMap<QString, QTreeWidgetItem*> nodes;
@@ -336,39 +395,127 @@ QWidget* makeDistrictPage(const DistrictData& data)
         else
             tree->addTopLevelItem(nodes.value(it.key()));
     }
+    const auto selectDistrict = [tree, search, nodes](const QString& id) {
+        auto* item = nodes.value(id);
+        if (!item)
+            return;
+        if (item->isHidden())
+            search->clear();
+        for (auto* parent = item->parent(); parent; parent = parent->parent())
+            parent->setExpanded(true);
+        tree->setCurrentItem(item);
+        tree->scrollToItem(item);
+    };
+    QObject::connect(detail, &QTextBrowser::anchorClicked, page, [selectDistrict](const QUrl& link) {
+        if (link.scheme() == QStringLiteral("district"))
+            selectDistrict(link.path(QUrl::FullyDecoded));
+    });
+
+    auto* mapPane = new QWidget;
+    auto* mapLayout = new QVBoxLayout(mapPane);
+    mapLayout->setContentsMargins(0, 0, 0, 0);
+    auto* mapControls = new QHBoxLayout;
+    auto* layer = new QComboBox;
+    layer->setAccessibleName(QStringLiteral("地图范围"));
+    layer->addItems({QStringLiteral("联邦与海外属地"), QStringLiteral("理想国大区"), QStringLiteral("省与广域市")});
+    auto* zoomOut = new QPushButton(QStringLiteral("−"));
+    zoomOut->setAccessibleName(QStringLiteral("缩小地图"));
+    auto* zoomIn = new QPushButton(QStringLiteral("+"));
+    zoomIn->setAccessibleName(QStringLiteral("放大地图"));
+    auto* reset = new QPushButton(QStringLiteral("重置视图"));
+    mapControls->addWidget(layer, 1);
+    mapControls->addWidget(zoomOut);
+    mapControls->addWidget(zoomIn);
+    mapControls->addWidget(reset);
+    mapLayout->addLayout(mapControls);
+    auto* map = new DistrictMap(data.basemap, data.mapPoints, selectDistrict);
+    map->setToolTip(QStringLiteral("滚轮缩放，拖动平移，点击标点查看区划。"));
+    mapLayout->addWidget(map, 1);
+    const QStringList legends{
+        QStringLiteral("蓝：加盟州 · 金：联邦直辖区 · 青：海外属地"),
+        QStringLiteral("蓝：理想国大区"),
+        QStringLiteral("紫：省 · 赭：广域市")
+    };
+    auto* legend = label(legends[0] + QStringLiteral(" · 底图 Natural Earth"), "muted");
+    mapLayout->addWidget(legend);
+    right->addWidget(mapPane);
+    right->addWidget(detail);
+    right->setSizes({435, 235});
+    right->setStretchFactor(0, 3);
+    right->setStretchFactor(1, 2);
+    QObject::connect(layer, qOverload<int>(&QComboBox::currentIndexChanged), map, [map, legend, legends](int index) {
+        map->setLayer(static_cast<DistrictMap::Layer>(index));
+        legend->setText(legends.value(index) + QStringLiteral(" · 底图 Natural Earth"));
+    });
+    QObject::connect(zoomOut, &QPushButton::clicked, map, &DistrictMap::zoomOut);
+    QObject::connect(zoomIn, &QPushButton::clicked, map, &DistrictMap::zoomIn);
+    QObject::connect(reset, &QPushButton::clicked, map, &DistrictMap::resetView);
+
+    QMap<QString, DistrictMap::Layer> mapLayers;
+    for (const auto& point : data.mapPoints)
+        mapLayers.insert(point.id, DistrictMap::layerFor(point.kind));
+    QObject::connect(tree, &QTreeWidget::currentItemChanged, map,
+        [map, layer, mapLayers](QTreeWidgetItem* item, QTreeWidgetItem*) {
+            for (auto* candidate = item; candidate; candidate = candidate->parent()) {
+                const auto id = candidate->data(0, payloadRole).toString();
+                const auto position = mapLayers.constFind(id);
+                if (position != mapLayers.cend()) {
+                    layer->setCurrentIndex(static_cast<int>(*position));
+                    map->setSelected(id);
+                    return;
+                }
+            }
+            if (item && item->text(0) == QStringLiteral("加盟州"))
+                layer->setCurrentIndex(static_cast<int>(DistrictMap::Layer::Federal));
+            map->setSelected({});
+        });
+
     QObject::connect(tree, &QTreeWidget::currentItemChanged, detail,
-        [data, detail](QTreeWidgetItem* item, QTreeWidgetItem*) {
-            if (!item)
+        [districts = data.districts, cantons = data.cantons, detail](QTreeWidgetItem* item, QTreeWidgetItem*) {
+            if (!item) {
+                detail->clear();
                 return;
+            }
             const auto id = item->data(0, payloadRole).toString();
             QString html = QStringLiteral("<h2>%1</h2>").arg(item->text(0).toHtmlEscaped());
-            const auto row = data.districts.value(id);
+            const auto row = districts.value(id);
             if (row.isEmpty()) {
-                detail->setHtml(html + QStringLiteral("<p>辖区 %1</p>").arg(item->childCount()));
-                return;
+                html += QStringLiteral("<p>辖区 %1</p>").arg(item->childCount());
+            } else {
+                html += QStringLiteral("<p><b>类别</b> %1<br><b>上级</b> %2<br><b>驻地</b> %3<br>"
+                    "<b>配置人口</b> %4<br><b>区划 ID</b> %5<br><b>备注</b> %6</p>")
+                    .arg(row[1].toHtmlEscaped(), displayName(row[5]).toHtmlEscaped(),
+                         displayValue(row[3]).toHtmlEscaped(), localNumber(row[4]).toHtmlEscaped(),
+                         id.toHtmlEscaped(), displayValue(row[2]).toHtmlEscaped());
+                static const QMap<QString, QString> profiles{
+                    {QStringLiteral("大区"), QStringLiteral("理想国 V.ii–vi。大区议会为自由式名单制、四年任期；议会选出主席与委员会，内政部会议任免大区区长。")},
+                    {QStringLiteral("省"), QStringLiteral("理想国 V.vii–xi。省议会按县选区实行开放式名单制、五年任期；议会选出主席与委员会，内政部会议任免省长。")},
+                    {QStringLiteral("广域市"), QStringLiteral("理想国 V.xii–xvi。议会按县选区实行开放式名单制，市长相对多数直选，两者任期五年。")},
+                    {QStringLiteral("省区"), QStringLiteral("理想国 V.xvii–xviii。省下的三级辅助行政区，副省长由内政部会议任免。")},
+                    {QStringLiteral("公社"), QStringLiteral("理想国 V.xix–xxii。四级行政区，委员会由公民经单记让渡制选举、任期七年；委员会选出市长并产生市政厅。")},
+                    {QStringLiteral("联邦直辖区"), QStringLiteral("联邦第 20、34 条。罗马城内的联邦专属地，与理想国罗马广域市分别建档。")},
+                    {QStringLiteral("联邦海外属地"), QStringLiteral("联邦第 34 条列名，由联邦层级管理；驻地和内部分区待资料补充。")}
+                };
+                QString profile = profiles.value(row[1]);
+                if (row[1] == QStringLiteral("加盟州")) {
+                    profile = id == "The_Republic_State"
+                        ? QStringLiteral("联邦第 1、9、17–18、34 条。首都雅典。理想国总统兼任联邦总统；州下辖八个大区。")
+                        : QStringLiteral("联邦第 9、17–18、34 条。参与联邦选举与理事会；内部区划、人口及驻地待该州资料补充。");
+                }
+                if (!profile.isEmpty())
+                    html += "<p>" + profile.toHtmlEscaped() + "</p>";
             }
-            html += QStringLiteral("<p><b>类别</b> %1<br><b>上级</b> %2<br><b>驻地</b> %3<br>"
-                "<b>配置人口</b> %4<br><b>区划 ID</b> %5<br><b>备注</b> %6</p>")
-                .arg(row[1].toHtmlEscaped(), displayName(row[5]).toHtmlEscaped(),
-                     displayValue(row[3]).toHtmlEscaped(), localNumber(row[4]).toHtmlEscaped(),
-                     id.toHtmlEscaped(), displayValue(row[2]).toHtmlEscaped());
-            const QMap<QString, QString> profiles = {
-                {QStringLiteral("大区"), QStringLiteral("理想国 V.ii–vi。大区议会为自由式名单制、四年任期；议会选出主席与委员会，内政部会议任免大区区长。")},
-                {QStringLiteral("省"), QStringLiteral("理想国 V.vii–xi。省议会按县选区实行开放式名单制、五年任期；议会选出主席与委员会，内政部会议任免省长。")},
-                {QStringLiteral("广域市"), QStringLiteral("理想国 V.xii–xvi。议会按县选区实行开放式名单制，市长相对多数直选，两者任期五年。")},
-                {QStringLiteral("省区"), QStringLiteral("理想国 V.xvii–xviii。省下的三级辅助行政区，副省长由内政部会议任免。")},
-                {QStringLiteral("公社"), QStringLiteral("理想国 V.xix–xxii。四级行政区，委员会由公民经单记让渡制选举、任期七年；委员会选出市长并产生市政厅。")},
-                {QStringLiteral("联邦直辖区"), QStringLiteral("联邦第 20、34 条。罗马城内的联邦专属地，与理想国罗马广域市分别建档。")},
-                {QStringLiteral("联邦海外属地"), QStringLiteral("联邦第 34 条列名，由联邦层级管理；驻地和内部分区待资料补充。")}
-            };
-            QString profile = profiles.value(row[1]);
-            if (row[1] == QStringLiteral("加盟州")) {
-                profile = id == "The_Republic_State"
-                    ? QStringLiteral("联邦第 1、9、17–18、34 条。首都雅典。理想国总统兼任联邦总统；州下辖八个大区。")
-                    : QStringLiteral("联邦第 9、17–18、34 条。参与联邦选举与理事会；内部区划、人口及驻地待该州资料补充。");
+            QStringList children;
+            for (int index = 0; index < item->childCount(); ++index) {
+                const auto* child = item->child(index);
+                const auto childId = child->data(0, payloadRole).toString();
+                if (!childId.isEmpty())
+                    children.append(QStringLiteral("<li><a href=\"district:%1\">%2</a></li>")
+                        .arg(QString::fromLatin1(QUrl::toPercentEncoding(childId)), child->text(0).toHtmlEscaped()));
             }
-            html += "<p>" + profile.toHtmlEscaped() + "</p>";
-            const auto cantonMap = data.cantons.value(id);
+            if (!children.isEmpty())
+                html += QStringLiteral("<h3>下辖区划</h3><ul>%1</ul>").arg(children.join(QString()));
+            const auto cantonMap = cantons.value(id);
             if (!cantonMap.isEmpty()) {
                 html += QStringLiteral("<h3>县选区</h3><p>供地方议会选举使用。</p><ul>");
                 for (auto it = cantonMap.cbegin(); it != cantonMap.cend(); ++it)
@@ -1017,30 +1164,88 @@ QWidget* makeElectionPage(const Save& save)
     return scroll;
 }
 
-QWidget* makeJournal(QTreeWidget*& journal, QTextBrowser*& details)
+QWidget* makeJournal(Save& save)
 {
+    constexpr auto key = "journal";
+    const auto emptyMessage = QStringLiteral("暂无审查与剧本记录。");
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto* reset = new QPushButton(QStringLiteral("重置记录"));
+    layout->addWidget(reset, 0, Qt::AlignRight);
     auto* splitter = new QSplitter;
-    journal = new QTreeWidget;
+    auto* journal = new QTreeWidget;
     journal->setRootIsDecorated(false);
     journal->setHeaderLabels({QStringLiteral("本地时间"), QStringLiteral("事项")});
     journal->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     journal->header()->setStretchLastSection(true);
-    details = new QTextBrowser;
+    auto* details = new QTextBrowser;
     splitter->addWidget(journal);
     splitter->addWidget(details);
     splitter->setSizes({525, 500});
+    layout->addWidget(splitter, 1);
     QObject::connect(journal, &QTreeWidget::currentItemChanged, details,
-        [viewer = details](QTreeWidgetItem* item, QTreeWidgetItem*) {
-            viewer->setPlainText(item ? item->data(0, payloadRole).toString() : QString());
+        [details](QTreeWidgetItem* item, QTreeWidgetItem*) {
+            details->setPlainText(item ? item->data(0, payloadRole).toString() : QString());
         });
     QSettings settings;
-    const auto history = settings.value("journal").toList();
+    const auto history = settings.value(key).toList();
     for (auto it = history.crbegin(); it != history.crend(); ++it) {
         const auto value = it->toMap();
         auto* item = new QTreeWidgetItem(journal, {value.value("time").toString(), value.value("title").toString()});
         item->setData(0, payloadRole, value.value("detail"));
     }
-    return splitter;
+    reset->setEnabled(!history.isEmpty());
+    if (history.isEmpty())
+        details->setPlainText(emptyMessage);
+    else
+        journal->setCurrentItem(journal->topLevelItem(0));
+
+    QObject::connect(reset, &QPushButton::clicked, page, [=] {
+        QMessageBox confirm(QMessageBox::Warning, QStringLiteral("重置记录"),
+            QStringLiteral("清除本机全部审查与剧本记录？此操作无法撤销。"),
+            QMessageBox::NoButton, page);
+        auto* clear = confirm.addButton(QStringLiteral("清除记录"), QMessageBox::DestructiveRole);
+        auto* cancel = confirm.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+        confirm.setDefaultButton(cancel);
+        confirm.setEscapeButton(cancel);
+        confirm.exec();
+        if (confirm.clickedButton() != clear)
+            return;
+
+        QSettings store;
+        const auto previous = store.value(key);
+        store.setValue(key, QVariantList{});
+        store.sync();
+        if (store.status() != QSettings::NoError) {
+            store.setValue(key, previous);
+            QMessageBox::warning(page, QStringLiteral("重置失败"), QStringLiteral("本机设置目录不可写。"));
+            return;
+        }
+        journal->clear();
+        details->setPlainText(emptyMessage);
+        reset->setEnabled(false);
+    });
+
+    save = [=](const QString& refs, const QString& title, const QString& contents) {
+        QSettings store;
+        auto history = store.value(key).toList();
+        const auto now = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
+        const auto detail = refs + "\n\n" + contents.trimmed();
+        history.append(QVariantMap{{"time", now}, {"title", title}, {"detail", detail}});
+        store.setValue(key, history);
+        store.sync();
+        if (store.status() != QSettings::NoError) {
+            QMessageBox::warning(page, QStringLiteral("记录未保存"), QStringLiteral("本机设置目录不可写。"));
+            return;
+        }
+        auto* item = new QTreeWidgetItem({now, title});
+        item->setData(0, payloadRole, detail);
+        journal->insertTopLevelItem(0, item);
+        journal->setCurrentItem(item);
+        reset->setEnabled(true);
+    };
+    return page;
 }
 
 QWidget* flag(Symbol symbol, const QString& title, const QString& subtitle)
@@ -1118,33 +1323,15 @@ Desk::Desk()
     layout->addWidget(desk, 1);
     layout->addWidget(label(QStringLiteral("F.U.–T.R. v3.5  ·  本地宪制模拟"), "muted"));
 
-    QTreeWidget* journal = nullptr;
-    QTextBrowser* details = nullptr;
-    auto* journalPage = makeJournal(journal, details);
-    const Save save = [this, journal](const QString& refs, const QString& title, const QString& contents) {
-        QSettings settings;
-        auto history = settings.value("journal").toList();
-        const auto now = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
-        const auto detail = refs + "\n\n" + contents.trimmed();
-        history.append(QVariantMap{{"time", now}, {"title", title}, {"detail", detail}});
-        settings.setValue("journal", history);
-        settings.sync();
-        if (settings.status() != QSettings::NoError) {
-            QMessageBox::warning(this, QStringLiteral("记录未保存"), QStringLiteral("本机设置目录不可写。"));
-            return;
-        }
-        auto* item = new QTreeWidgetItem({now, title});
-        item->setData(0, payloadRole, detail);
-        journal->insertTopLevelItem(0, item);
-        journal->setCurrentItem(item);
-    };
+    Save save;
+    auto* journalPage = makeJournal(save);
 
     const auto clauses = readClauses();
     const auto districts = readDistricts();
     const auto procedures = QJsonDocument::fromJson(readResource("data/procedures.json").toUtf8()).array();
     QMap<QString, QStringList> references;
     const QString billName = QStringLiteral("正式法案流程");
-    const QString districtName = QStringLiteral("行政区划");
+    const QString districtName = QStringLiteral("行政区划地图");
     const QString electionName = QStringLiteral("选举计票工具");
     const QString federalFlagName = QStringLiteral("联邦同盟旗");
     const QString republicFlagName = QStringLiteral("理想国州旗");
@@ -1188,7 +1375,7 @@ Desk::Desk()
     }
     auto gameRoutes = std::make_shared<QMap<GameScreen, QTreeWidgetItem*>>();
     QStringList memberNames{QStringLiteral("理想国")};
-    const auto members = readTable("federal_union/config/administrative_districts/member_states.csv", 6);
+    const auto members = readTable(federalData + "/administrative_districts/member_states.csv", 6);
     for (const auto& row : members) {
         const auto name = displayName(row[0]);
         if (!memberNames.contains(name))
@@ -1226,7 +1413,9 @@ Desk::Desk()
     addGame(GameScreen::FederalElection, federal, QStringLiteral("联邦改选"), false);
     addGame(GameScreen::FederalParliament, federal, QStringLiteral("联邦议会模拟"), false);
     auto* billRoute = addPage(federal, billName, makeBillPage(clauses, save), false);
-    auto* districtRoute = bind(memberBranch, makeDistrictPage(districts), false);
+    auto* districtRoute = addPage(federal, districtName, makeDistrictPage(districts), false);
+    memberBranch->setData(0, payloadRole, districtRoute->data(0, payloadRole));
+    memberBranch->setData(0, filterRole, false);
     addGame(GameScreen::RepublicHome, republic, {}, true);
     addGame(GameScreen::RepublicElection, republic, QStringLiteral("州选举模拟"), true);
     addGame(GameScreen::RepublicParliament, republic, QStringLiteral("州议会模拟"), true);
