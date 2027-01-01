@@ -106,10 +106,79 @@ int visitDistrict(const char* id, const char* parent, const char* kind, const ch
     return 1;
 }
 
+std::optional<QPointF> contourSample(const QPolygonF& ring)
+{
+    if (ring.size() < 4)
+        return std::nullopt;
+    const auto origin = ring.first();
+    qreal twiceArea = 0;
+    qreal perimeter = 0;
+    qreal longest = 0;
+    QPointF midpoint;
+    for (int i = 1; i < ring.size(); ++i) {
+        const auto a = ring[i - 1] - origin;
+        const auto b = ring[i] - origin;
+        twiceArea += a.x() * b.y() - a.y() * b.x();
+        const auto delta = b - a;
+        const auto length = std::hypot(delta.x(), delta.y());
+        perimeter += length;
+        if (length > longest) {
+            longest = length;
+            midpoint = (ring[i] + ring[i - 1]) * 0.5;
+        }
+    }
+    if (longest == 0 || twiceArea == 0)
+        return std::nullopt;
+
+    const auto width = std::abs(twiceArea) / perimeter;
+    if (width < 0.001 && std::abs(twiceArea) < 0.002)
+        return std::nullopt;
+
+    return midpoint;
+}
+
+QPainterPath exteriorBoundary(const QPainterPath& land)
+{
+    struct Ring {
+        QPolygonF polygon;
+        QRectF bounds;
+        QPointF sample;
+    };
+    QVector<Ring> candidates;
+    for (const auto& polygon : land.toSubpathPolygons()) {
+        if (const auto sample = contourSample(polygon))
+            candidates.append(Ring{polygon, polygon.boundingRect(), *sample});
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const Ring& a, const Ring& b) {
+        return a.bounds.width() * a.bounds.height() > b.bounds.width() * b.bounds.height();
+    });
+
+    QPainterPath exterior;
+    QVector<const Ring*> coastlines;
+    // Draw the outermost rings. A squeezed or coincident edge in a unioned path
+    // may have land on both sides, even when the rest of its ring is a coastline.
+    for (const auto& ring : candidates) {
+        const bool inland = std::any_of(coastlines.cbegin(), coastlines.cend(), [&](const Ring* coast) {
+            return coast->bounds.contains(ring.bounds)
+                && coast->polygon.containsPoint(ring.sample, Qt::OddEvenFill);
+        });
+        if (inland)
+            continue;
+        coastlines.append(&ring);
+        exterior.addPolygon(ring.polygon);
+        exterior.closeSubpath();
+    }
+    return exterior;
+}
+
 void collectParentBoundaries(AtlasReader& atlas)
 {
     auto& boundaries = *atlas.districts;
     QMap<QString, QPainterPath> children;
+    QSet<QString> parentIds;
+    for (const auto& entry : *atlas.hierarchy)
+        parentIds.insert(entry.parent);
+
     // SVG groups arrive parent-first. Work upward so a parent's path consists only
     // of the distinct child areas whose geometry was stored in the SVG.
     for (auto id = atlas.order.crbegin(); id != atlas.order.crend(); ++id) {
@@ -129,8 +198,12 @@ void collectParentBoundaries(AtlasReader& atlas)
             if (!parent.outline.isEmpty())
                 found = boundaries.insert(*id, std::move(parent));
         }
+        if (found == boundaries.end())
+            continue;
+        if (parentIds.contains(*id))
+            found->exterior = exteriorBoundary(found->outline);
         const auto entry = atlas.hierarchy->constFind(*id);
-        if (found != boundaries.end() && !entry->parent.isEmpty() && !entry->kind.startsWith(QStringLiteral("参考")))
+        if (!entry->parent.isEmpty() && !entry->kind.startsWith(QStringLiteral("参考")))
             children[entry->parent].addPath(found->outline);
     }
 }
@@ -424,9 +497,9 @@ void DistrictMap::rebuildTileScene()
         if (role == MAP_ATLAS_AGGREGATE && !selected)
             continue;
         scene.add(boundary->outline, role, selected ? MAP_ATLAS_SELECTED : MAP_ATLAS_NORMAL,
-                  area.color, boundary->schematic);
+                  area.color, boundary->schematic, boundary->exterior);
         if (layer_ == Layer::Local && area.kind == DistrictMapArea::Kind::Province)
-            scene.add(boundary->outline, MAP_ATLAS_PROVINCE_LINES, MAP_ATLAS_NORMAL);
+            scene.add(boundary->outline, MAP_ATLAS_PROVINCE_LINES, MAP_ATLAS_NORMAL, 0, false, boundary->exterior);
         if (selected)
             active_ = &area;
         displayed.insert(area.id);
@@ -438,12 +511,13 @@ void DistrictMap::rebuildTileScene()
             continue;
         const auto boundary = boundaries_.constFind(area.id);
         if (boundary != boundaries_.cend())
-            scene.add(boundary->outline, MAP_ATLAS_CHILD_LINES, MAP_ATLAS_NORMAL, 0, boundary->schematic);
+            scene.add(boundary->outline, MAP_ATLAS_CHILD_LINES, MAP_ATLAS_NORMAL, 0,
+                      boundary->schematic, boundary->exterior);
     }
 
     const auto republic = boundaries_.constFind(QStringLiteral("The_Republic_State"));
     if (republic != boundaries_.cend() && layer_ != Layer::Reference)
-        scene.add(republic->outline, MAP_ATLAS_SOVEREIGN_LINES, MAP_ATLAS_NORMAL);
+        scene.add(republic->outline, MAP_ATLAS_SOVEREIGN_LINES, MAP_ATLAS_NORMAL, 0, false, republic->exterior);
     if (layer_ != Layer::Federal) {
         const auto rome = areaIndex_.constFind(QStringLiteral("Federal_Rome_District"));
         if (rome != areaIndex_.cend()) {
@@ -473,7 +547,7 @@ void DistrictMap::paintEvent(QPaintEvent*)
             const auto area = areaIndex_.constFind(hovered_);
             if (area != areaIndex_.cend() && isOverview(areas_[area.value()]))
                 style.stroke_width = 0;
-            paintAtlasPath(painter, boundary->outline, style);
+            paintAtlasPath(painter, boundary->outline, style, boundary->exterior);
             painter.resetTransform();
         }
     }

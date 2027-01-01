@@ -2,8 +2,8 @@
 #include "map_atlas.h"
 #include "map_svg.h"
 
-#include <stdio.h>
-#include <string.h>
+#include <cstdio>
+#include <cstring>
 
 struct SvgLog {
     int paths;
@@ -12,19 +12,19 @@ struct SvgLog {
 
 static int visit_svg(const MapSvgNode *node, const MapSvgShape *shape, void *user)
 {
-    struct SvgLog *log = user;
+    auto* log = static_cast<SvgLog*>(user);
     ++log->paths;
     return strcmp(node->id, "unit") == 0 && strcmp(node->parent->id, "Commune") == 0
         && strcmp(node->district, "Commune") == 0 && node->layer == MAP_SVG_DISTRICT
         && strcmp(node->source, "gbOpen") == 0
         && shape->ring_count == 2 && shape->rings[0].closed && !shape->rings[1].closed
         && shape->rings[0].count > 4
-        && map_distance_squared(shape->points[0], (MapPoint){-160, -145}) < .00001;
+        && map_distance_squared(shape->points[0], MapPoint{-160, -145}) < .00001;
 }
 
 static int visit_district(const char *id, const char *parent, const char *kind, const char *label, void *user)
 {
-    struct SvgLog *log = user;
+    auto* log = static_cast<SvgLog*>(user);
     ++log->districts;
     if (log->districts == 1)
         return strcmp(id, "Union") == 0 && !*parent && strcmp(kind, "federal") == 0;
@@ -34,13 +34,15 @@ static int visit_district(const char *id, const char *parent, const char *kind, 
 
 static int visit_paint(const MapSvgNode *node, const MapSvgShape *shape, void *user)
 {
-    int *seen = user;
+    auto* seen = static_cast<int*>(user);
     ++*seen;
     if (shape->ring_count != 1)
         return 0;
     if (*seen == 1)
         return strcmp(node->id, "outline") == 0 && node->layer == MAP_SVG_OUTLINE;
-    return strcmp(node->id, "visible") == 0 && node->layer == MAP_SVG_SUBDIVISION;
+    if (*seen == 2)
+        return strcmp(node->id, "visible") == 0 && node->layer == MAP_SVG_SUBDIVISION;
+    return strcmp(node->id, "land") == 0 && node->layer == MAP_SVG_LAND;
 }
 
 struct DrawLog {
@@ -50,7 +52,7 @@ struct DrawLog {
 
 static void log_path(size_t feature, MapAtlasStyle style, void *user)
 {
-    struct DrawLog *log = user;
+    auto* log = static_cast<DrawLog*>(user);
     if (style.fill || style.stroke)
         log->order[log->count++] = feature;
 }
@@ -65,9 +67,9 @@ int main(void)
     const MapPoint ring[] = {{0, 0}, {4, 0}, {4, 4}, {2, 2}, {0, 4}, {0, 0}};
     if (view.scale != 8.0 || center_pixel.x != 212.0 || center_pixel.y != 112.0
         || map_distance_squared(round_trip, probe) > 0.00000001
-        || !map_ring_contains(ring, 6, (MapPoint){1, 1})
-        || map_ring_contains(ring, 6, (MapPoint){2, 3})
-        || map_ring_contains(ring, 2, (MapPoint){1, 1})) {
+        || !map_ring_contains(ring, 6, MapPoint{1, 1})
+        || map_ring_contains(ring, 6, MapPoint{2, 3})
+        || map_ring_contains(ring, 2, MapPoint{1, 1})) {
         fputs("Map projection or polygon hit test failed.\n", stderr);
         return 1;
     }
@@ -79,9 +81,9 @@ int main(void)
     MapSvgShape shape;
     const int loaded = map_svg_read_path("M0 0H10v10H0z m2,2 6e0 0v6h-6z", &shape);
     const int correct = loaded && shape.ring_count == 2 && shape.point_count == 8
-        && map_area_contains(shape.points, shape.rings, shape.ring_count, (MapPoint){1, 1})
-        && !map_area_contains(shape.points, shape.rings, shape.ring_count, (MapPoint){3, 3})
-        && !map_area_contains(shape.points, shape.rings, shape.ring_count, (MapPoint){11, 10});
+        && map_area_contains(shape.points, shape.rings, shape.ring_count, MapPoint{1, 1})
+        && !map_area_contains(shape.points, shape.rings, shape.ring_count, MapPoint{3, 3})
+        && !map_area_contains(shape.points, shape.rings, shape.ring_count, MapPoint{11, 10});
     map_svg_free_shape(&shape);
     if (!correct || map_svg_read_path("M0 0 L2 0 L0 2 M3 3", &shape)) {
         map_svg_free_shape(&shape);
@@ -98,7 +100,7 @@ int main(void)
         "<g style='stroke:none; fill:none'><path d='M0 0H10V10Z'/>"
         "<path fill='inherit' stroke='inherit' d='M0 0H10V10Z'/></g>"
         "<g display='none'><path d='ignored'/></g></svg>";
-    struct SvgLog seen = {0, 0};
+    SvgLog seen{};
     if (!map_svg_read_document(svg, sizeof(svg) - 1, visit_svg, visit_district, &seen)
         || seen.paths != 1 || seen.districts != 2) {
         fputs("C document reader failed to load a transformed path or nested district.\n", stderr);
@@ -108,10 +110,11 @@ int main(void)
         "<path id='outline' style='stroke: blue' d='M0 0H3V3Z'/>"
         "<path id='visible' data-map-layer='subdivision' data-map-country='OTHER' style='fill: none; fill: red' d='M0 0H4V4Z'/>"
         "<path id='hidden' fill='red' style='fill:none;stroke:none' d='M0 0H4V4Z'/>"
+        "<path id='land' data-map-layer='land' class='land' d='M0 0H4V4Z'/>"
         "</g></svg>";
     int visible_paths = 0;
-    if (!map_svg_read_document(styled, sizeof(styled) - 1, visit_paint, NULL, &visible_paths)
-        || visible_paths != 2) {
+    if (!map_svg_read_document(styled, sizeof(styled) - 1, visit_paint, nullptr, &visible_paths)
+        || visible_paths != 3) {
         fputs("C document reader failed to honor inherited paint or skip invisible paths.\n", stderr);
         return 1;
     }
@@ -134,13 +137,13 @@ int main(void)
         {visible, MAP_ATLAS_SOVEREIGN_LINES, MAP_ATLAS_NORMAL, 0, 1, 0},
         {visible, MAP_ATLAS_PROVINCE_LINES, MAP_ATLAS_NORMAL, 0, 1, 0}
     };
-    struct DrawLog log = {0, {0}};
-    const size_t expected[] = {2, 5, 1, 0, 0, 3, 6, 8, 7};
+    DrawLog log{};
+    const size_t expected[] = {2, 5, 1, 0, 7, 0, 3, 6, 8};
     const MapRing test_ring = {0, 6, 1};
     map_atlas_render(features, sizeof(features) / sizeof(features[0]), visible, log_path, &log);
     if (log.count != sizeof(expected) / sizeof(expected[0])
         || memcmp(log.order, expected, sizeof(expected)) != 0
-        || map_atlas_edge_distance(ring, &test_ring, 1, (MapPoint){2, -1}, 10) != 1) {
+        || map_atlas_edge_distance(ring, &test_ring, 1, MapPoint{2, -1}, 10) != 1) {
         fputs("Atlas layer order, clipping or boundary hit distance failed.\n", stderr);
         return 1;
     }

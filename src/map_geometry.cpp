@@ -72,9 +72,9 @@ MapPoint map_reference_project(double longitude, double latitude)
     };
     const double absolute_latitude = latitude < 0 ? -latitude : latitude;
     if (!(absolute_latitude <= 90))
-        return (MapPoint){0, 0};
-    const size_t band = absolute_latitude < 85 ? (size_t)(absolute_latitude / 5) : 17;
-    const double fraction = absolute_latitude / 5 - (double)band;
-    return (MapPoint){(longitude - 10) * (x[band] + fraction * (x[band + 1] - x[band])),
+        return MapPoint{0, 0};
+    const size_t band = absolute_latitude < 85 ? static_cast<size_t>(absolute_latitude / 5) : 17;
+    const double fraction = absolute_latitude / 5 - static_cast<double>(band);
+    return MapPoint{(longitude - 10) * (x[band] + fraction * (x[band + 1] - x[band])),
                       (latitude < 0 ? 91.3 : -91.3) * (y[band] + fraction * (y[band + 1] - y[band]))};
 }

@@ -19,6 +19,7 @@
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -164,6 +165,15 @@ QString tally(const sim::Parties& counts)
 struct PendingElection {
     QString name;
     GameScreen screen;
+};
+
+struct ParliamentBill {
+    std::optional<law::FederalBill> federal;
+    law::Stage stateStage = law::Stage::Congress;
+    sim::BillKind stateKind = sim::BillKind::Ordinary;
+    bool supportedByPlayer = false;
+
+    law::Stage stage() const { return federal ? federal->stage() : stateStage; }
 };
 
 std::optional<PendingElection> pendingElection(const sim::Campaign& game)
@@ -320,6 +330,8 @@ QWidget* CampaignViews::overview(bool federal)
                 return;
             const std::array<sim::Scenario, 3> starts{sim::Scenario::Assembly, sim::Scenario::Direct, sim::Scenario::Coexistence};
             game_.reset(starts[scenario->currentIndex()]);
+            for (const auto& resetParliament : resetParliaments_)
+                resetParliament();
             feedback->clear();
             log({}, QStringLiteral("新剧本"), scenario->currentText());
             navigate_(GameScreen::RepublicElection);
@@ -416,8 +428,6 @@ QWidget* CampaignViews::elections(bool federal)
         auto* party = partyPicker();
         auto* region = partyPicker(regions);
         auto* spend = new QPushButton(QStringLiteral("在该大区投入 1 竞选点"));
-        auto* threshold = new QComboBox;
-        threshold->addItems({QStringLiteral("现行 10% · VII.ii"), QStringLiteral("对照 5% · III.xxvi")});
         auto* referendum = spin(100, game_.referendum);
         referendum->setSuffix("%");
         auto* house = new QPushButton(QStringLiteral("举行众议院选举"));
@@ -427,7 +437,6 @@ QWidget* CampaignViews::elections(bool federal)
         form->addRow(QStringLiteral("竞选党派"), party);
         form->addRow(QStringLiteral("动员大区"), region);
         form->addRow(spend);
-        form->addRow(QStringLiteral("预测采用的门槛"), threshold);
         form->addRow(QStringLiteral("附加案赞成（仅定期选举）"), referendum);
         form->addRow(house);
         form->addRow(next);
@@ -448,7 +457,7 @@ QWidget* CampaignViews::elections(bool federal)
         });
         QObject::connect(house, &QPushButton::clicked, page.scroll, [=] {
             game_.player = party->currentIndex();
-            const auto result = game_.electHouse(referendum->value(), sim::republicAdmissionPercent);
+            const auto result = game_.electHouse(referendum->value());
             feedback->setText(message(result));
             if (result == sim::Result::Done)
                 log("FU.17–18 / TR.II.ii / TR.III.vii", QStringLiteral("理想国众议院换届"), tally(game_.election.house));
@@ -508,7 +517,7 @@ QWidget* CampaignViews::elections(bool federal)
             party->setEnabled(game_.points == 8);
             referendum->setEnabled(game_.month >= game_.houseDue);
             const auto prediction = forecast->isChecked()
-                ? game_.forecastHouse(threshold->currentIndex() == 0 ? sim::republicAdmissionPercent : 5) : game_.election;
+                ? game_.forecastHouse() : game_.election;
             if (forecast->isChecked())
                 current->setText(current->text() + QStringLiteral("\n按当前动员预测：") + tally(prediction.house));
             for (int i = 0; i < sim::regionCount; ++i) {
@@ -519,14 +528,14 @@ QWidget* CampaignViews::elections(bool federal)
         };
         updates_.push_back(refreshElection);
         QObject::connect(forecast, &QCheckBox::toggled, page.scroll, refreshElection);
-        QObject::connect(threshold, qOverload<int>(&QComboBox::currentIndexChanged), page.scroll, refreshElection);
         QObject::connect(party, qOverload<int>(&QComboBox::currentIndexChanged), page.scroll, [=](int index) {
             if (game_.points != 8 || index < 0)
                 return;
             game_.player = index;
             refreshElection();
         });
-        page.layout->addWidget(text(QStringLiteral("理想国正式改选按宪法修正案 VII.ii 的 10% 门槛执行。预测可对照 III.xxvi 的 5%。三党均可竞选；默认票源下，社会党未达到进入两院的门槛。"), "muted"));
+        page.layout->addWidget(text(QStringLiteral("席位预测及改选按理想国宪法 III.xxvi 的 %1% 门槛计算。默认票源下，社会党在两院均为零席。")
+            .arg(sim::republicAdmissionPercent), "muted"));
     }
     page.layout->addStretch();
     return page.scroll;
@@ -779,7 +788,7 @@ QWidget* CampaignViews::cabinet()
             log("TR.III.xiv / TR.III.lii", QStringLiteral("不信任案通过"), QStringLiteral("现任总理：") + memberTitle(game_.premier));
     });
     QObject::connect(early, &QPushButton::clicked, page.scroll, [=] {
-        const auto result = exceptional->isChecked() ? game_.earlyElection(waiting->value(), sim::republicAdmissionPercent) : sim::Result::Invalid;
+        const auto result = exceptional->isChecked() ? game_.earlyElection(waiting->value()) : sim::Result::Invalid;
         endFeedback->setText(message(result));
         if (result == sim::Result::Done)
             log("FU.18 / TR.III.xxiv / TR.III.lii", QStringLiteral("众议院提前改选"),

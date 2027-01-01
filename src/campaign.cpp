@@ -73,6 +73,12 @@ int support(const Parties& chamber, int partyMask)
 
 Parties apportion(const Parties& weights, int seats) { return allocate(weights, seats); }
 
+bool reachesRepublicAdmission(int votes, int validVotes)
+{
+    return law::Vote{votes, validVotes}.valid()
+        && votes * 100LL >= validVotes * 1LL * republicAdmissionPercent;
+}
+
 Campaign::Campaign(LegislatureConfig config, Scenario scenario) : legislature_(config) { reset(scenario); }
 
 void Campaign::reset(Scenario scenario)
@@ -98,7 +104,7 @@ void Campaign::reset(Scenario scenario)
     regionalEffort_ = {};
     enactedKinds_ = 0;
     federalCredit_ = false;
-    election = makeElection(republicAdmissionPercent);
+    election = forecastHouse();
 }
 
 Result Campaign::advance()
@@ -120,11 +126,6 @@ Result Campaign::campaignIn(int region)
     return Result::Done;
 }
 
-Election Campaign::forecastHouse(int thresholdPercent) const
-{
-    return makeElection(thresholdPercent == 5 ? 5 : 10);
-}
-
 int Campaign::districtHouseSeats(int region) const
 {
     if (region < 0 || region >= regionCount)
@@ -132,7 +133,7 @@ int Campaign::districtHouseSeats(int region) const
     return legislature_.population[region] / citizensPerHouseSeat;
 }
 
-Election Campaign::makeElection(int thresholdPercent) const
+Election Campaign::forecastHouse() const
 {
     Election result;
     std::array<Parties, regionCount> supportByRegion{};
@@ -150,7 +151,7 @@ Election Campaign::makeElection(int thresholdPercent) const
     for (int i = 0; i < regionCount; ++i) {
         auto eligible = supportByRegion[i];
         for (int p = 0; p < partyCount; ++p) {
-            if (result.votes[p] * 100LL < allVotes * 1LL * thresholdPercent)
+            if (!reachesRepublicAdmission(result.votes[p], allVotes))
                 eligible[p] = 0;
         }
         result.regionSeats[i] = apportion(eligible, districtHouseSeats(i));
@@ -180,12 +181,12 @@ void Campaign::seatHouse(Election elected, bool refreshSenate)
     regionalEffort_ = {};
 }
 
-Result Campaign::electHouse(int referendumYes, int thresholdPercent)
+Result Campaign::electHouse(int referendumYes)
 {
     const bool regular = month >= houseDue;
     if (houseMonth == month || (!regular && month < federalDue))
         return Result::TooSoon;
-    if ((thresholdPercent != 5 && thresholdPercent != 10) || referendumYes < 0 || referendumYes > 100)
+    if (referendumYes < 0 || referendumYes > 100)
         return Result::Invalid;
     if (regular) {
         referendum = referendumYes;
@@ -197,14 +198,14 @@ Result Campaign::electHouse(int referendumYes, int thresholdPercent)
         termReferendumHeld = false;
     }
     const bool bound = currentMode == Mode::Assembly && senateChoice == SenateChoice::Joint;
-    seatHouse(makeElection(thresholdPercent), houseMonth < 0 || bound);
+    seatHouse(forecastHouse(), houseMonth < 0 || bound);
     return Result::Done;
 }
 
 Parties Campaign::forecastFederalDelegation(int state) const
 {
     if (state == 0)
-        return houseMonth == month ? election.house : forecastHouse(republicAdmissionPercent).house;
+        return houseMonth == month ? election.house : forecastHouse().house;
     if (state < 1 || state > otherStateCount)
         return {};
     if (otherHouseMonth == month)
@@ -416,17 +417,15 @@ Result Campaign::noConfidence(int successor, int partyMask, bool fromSenate)
     return Result::Done;
 }
 
-Result Campaign::earlyElection(int daysWithoutReplacement, int thresholdPercent)
+Result Campaign::earlyElection(int daysWithoutReplacement)
 {
     if (houseMonth < 0 || month < houseMonth + 12 || month >= houseDue || month >= federalDue)
         return Result::TooSoon;
-    if (thresholdPercent != 5 && thresholdPercent != 10)
-        return Result::Invalid;
     const bool joint = currentMode == Mode::Assembly && senateChoice == SenateChoice::Joint;
     const bool cabinetDeadlock = currentMode == Mode::Assembly && premier < 0;
     if ((!confidenceLost && !cabinetDeadlock) || nominee >= 0 || daysWithoutReplacement < 21)
         return Result::Locked;
-    seatHouse(makeElection(thresholdPercent), joint);
+    seatHouse(forecastHouse(), joint);
     termReferendumHeld = false;
     return Result::Done;
 }
@@ -439,7 +438,7 @@ Parties Campaign::senate() const
     return result;
 }
 
-BillStatus Campaign::stateBill(BillKind kind, int houseBloc, int senateBloc, bool houseReconsider)
+BillStatus Campaign::stateBill(BillKind kind, int houseBloc, int senateBloc, bool houseReconsider) const
 {
     if (houseMonth < 0 || !law::passes(support(election.house, houseBloc), total(election.house), law::Threshold::Majority))
         return BillStatus::HouseRejected;
@@ -450,12 +449,24 @@ BillStatus Campaign::stateBill(BillKind kind, int houseBloc, int senateBloc, boo
         if (!houseReconsider)
             return BillStatus::Reconsideration;
     }
+    return BillStatus::Passed;
+}
+
+bool Campaign::maintainsStateBill(BillKind kind, int houseBloc, int senateBloc) const
+{
+    const auto upper = senate();
+    return law::passes(support(election.house, houseBloc), total(election.house), law::Threshold::Half)
+        && (kind == BillKind::Budget
+            || law::passes(support(upper, senateBloc), total(upper), law::Threshold::Half));
+}
+
+void Campaign::recordStateBill(BillKind kind, bool supportedByPlayer)
+{
     const int bit = 1 << static_cast<int>(kind);
-    if (!(enactedKinds_ & bit) && contains(houseBloc, player)) {
+    if (!(enactedKinds_ & bit) && supportedByPlayer) {
         enactedKinds_ |= bit;
         mandate = std::min(15, mandate + 2);
     }
-    return BillStatus::Passed;
 }
 
 void Campaign::recordFederalBill(bool passed)
@@ -600,7 +611,7 @@ bool Campaign::decode(const std::string& input)
         continueStateChamber(copy.federalHouse);
     }
     if (version < 4) {
-        const auto forecast = copy.makeElection(republicAdmissionPercent);
+        const auto forecast = copy.forecastHouse();
         if (copy.houseMonth < 0) {
             copy.election = forecast;
         } else {

@@ -36,4 +36,5 @@ private:
     QStringList members_;
     QStringList chamberReferences_;
     std::vector<std::function<void()>> updates_;
+    std::vector<std::function<void()>> resetParliaments_;
 };

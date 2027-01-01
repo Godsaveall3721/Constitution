@@ -480,6 +480,8 @@ static void start_element(void *user, const char *name, const char **attrs)
         frame->node.layer = MAP_SVG_DISTRICT;
     else if (!strcmp(layer, "subdivision"))
         frame->node.layer = MAP_SVG_SUBDIVISION;
+    else if (!strcmp(layer, "land"))
+        frame->node.layer = MAP_SVG_LAND;
     else if (!strcmp(layer, "outline") || frame->fill == PAINT_NONE)
         frame->node.layer = MAP_SVG_OUTLINE;
     if (frame->node.layer == MAP_SVG_OUTLINE && frame->stroke == PAINT_NONE)

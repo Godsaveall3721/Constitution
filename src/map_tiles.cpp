@@ -19,7 +19,7 @@ constexpr QRgb sea = 0xffe1edf4u;
 } // namespace
 
 void MapTileScene::add(const QPainterPath& path, MapAtlasRole role, MapAtlasFocus focus,
-                       QRgb tint, bool reference)
+                       QRgb tint, bool reference, const std::optional<QPainterPath>& exterior)
 {
     if (path.isEmpty())
         return;
@@ -27,21 +27,21 @@ void MapTileScene::add(const QPainterPath& path, MapAtlasRole role, MapAtlasFocu
     features.append({{bounds.left(), bounds.top(), bounds.right(), bounds.bottom()},
                      role, focus, tint, 1, reference});
     paths.append(path);
+    exteriors.append(exterior);
 }
 
-void paintAtlasPath(QPainter& painter, const QPainterPath& path, MapAtlasStyle style)
+void paintAtlasPath(QPainter& painter, const QPainterPath& path, MapAtlasStyle style,
+                    const std::optional<QPainterPath>& exterior)
 {
+    if (style.fill)
+        painter.fillPath(path, QColor::fromRgba(style.fill));
     if (style.stroke_width > 0) {
         QPen pen(QColor::fromRgba(style.stroke), style.stroke_width,
                  style.dashed ? Qt::DashLine : Qt::SolidLine);
         pen.setCosmetic(true);
         pen.setJoinStyle(Qt::RoundJoin);
-        painter.setPen(pen);
-    } else {
-        painter.setPen(Qt::NoPen);
+        painter.strokePath(exterior ? *exterior : path, pen);
     }
-    painter.setBrush(style.fill ? QBrush(QColor::fromRgba(style.fill)) : QBrush(Qt::NoBrush));
-    painter.drawPath(path);
 }
 
 MapTileCache::MapTileCache(QWidget& widget)
@@ -201,11 +201,17 @@ QImage MapTileCache::rasterize(const MapTileScene& scene, Tile tile, double scal
             if (context.obsolete.load(std::memory_order_relaxed))
                 return;
             auto path = context.scene.paths.at(static_cast<int>(index));
-            // Detach so Qt's lazy raster path cache belongs to this worker.
-            const auto fillRule = path.fillRule();
-            path.setFillRule(fillRule == Qt::OddEvenFill ? Qt::WindingFill : Qt::OddEvenFill);
-            path.setFillRule(fillRule);
-            paintAtlasPath(context.painter, path, style);
+            auto exterior = context.scene.exteriors.at(static_cast<int>(index));
+            // Detach so Qt's lazy raster path caches belong to this worker.
+            const auto detach = [](QPainterPath& current) {
+                const auto fillRule = current.fillRule();
+                current.setFillRule(fillRule == Qt::OddEvenFill ? Qt::WindingFill : Qt::OddEvenFill);
+                current.setFillRule(fillRule);
+            };
+            detach(path);
+            if (style.stroke_width > 0 && exterior)
+                detach(*exterior);
+            paintAtlasPath(context.painter, path, style, exterior);
         }, &context);
     painter.end();
     return image;

@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class MapTileCache;
 
@@ -27,6 +28,7 @@ struct DistrictBoundary {
     QVector<MapPoint> points;
     QVector<MapRing> rings;
     QPainterPath outline;
+    std::optional<QPainterPath> exterior;
     QString reference;
     bool schematic = false;
 };

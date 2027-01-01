@@ -1,5 +1,6 @@
 #include "desk.h"
 #include "campaign_view.h"
+#include "cloth_flag.h"
 #include "district_map.h"
 #include "map_atlas.h"
 #include "rules.h"
@@ -1115,13 +1116,13 @@ QWidget* makeElectionPage(const Save& save)
     ranked->addWidget(counts);
     layout->addWidget(election);
 
-    auto* partyBox = new QGroupBox(QStringLiteral("政党得票门槛 · TR.III.xxvi / TR.VII.ii"));
+    auto* partyBox = new QGroupBox(QStringLiteral("政党得票门槛 · TR.III.xxvi"));
     auto* partyLayout = new QFormLayout(partyBox);
     auto party = makeVote();
-    auto* compare = new QPushButton(QStringLiteral("按两条原文分别计算"));
+    auto* checkAdmission = new QPushButton(QStringLiteral("核验得票门槛"));
     auto* partyResult = label({}, "result");
     partyLayout->addRow(QStringLiteral("政党所得票 / 有效票"), party.widget);
-    partyLayout->addRow(compare);
+    partyLayout->addRow(checkAdmission);
     partyLayout->addRow(partyResult);
     layout->addWidget(partyBox);
     auto* governmentBox = new QGroupBox(QStringLiteral("三重动态变轨 · 政体、组阁、共治"));
@@ -1192,20 +1193,18 @@ QWidget* makeElectionPage(const Save& save)
         governmentResult->setText(outcome);
         save("TR.II.i / TR.III.lii / TR.NOTE", QStringLiteral("组阁模式判定"), outcome);
     });
-    QObject::connect(compare, &QPushButton::clicked, page, [=] {
+    QObject::connect(checkAdmission, &QPushButton::clicked, page, [=] {
         const auto vote = party.value();
         if (!vote.valid()) {
             partyResult->setText(QStringLiteral("请输入有效票数。"));
             return;
         }
-        const auto meets = [vote](int percentage) {
-            return static_cast<qint64>(vote.yes) * 100 >= static_cast<qint64>(vote.total) * percentage
-                ? QStringLiteral("达到") : QStringLiteral("未达到");
-        };
-        const auto outcome = QStringLiteral("%1/%2 · III.xxvi 的 5%：%3；VII.ii 的 10%：%4。最终适用由审查机关确认。")
-            .arg(vote.yes).arg(vote.total).arg(meets(5), meets(10));
+        const auto status = sim::reachesRepublicAdmission(vote.yes, vote.total)
+            ? QStringLiteral("达到门槛") : QStringLiteral("未达到门槛");
+        const auto outcome = QStringLiteral("%1/%2 · III.xxvi 最低得票 %3% · %4")
+            .arg(vote.yes).arg(vote.total).arg(sim::republicAdmissionPercent).arg(status);
         partyResult->setText(outcome);
-        save("TR.III.xxvi / TR.VII.ii", QStringLiteral("政党门槛对照"), outcome);
+        save("TR.III.xxvi", QStringLiteral("政党门槛核验"), outcome);
     });
     QObject::connect(count, &QPushButton::clicked, page, [=] {
         auto names = candidates->text().split(QRegularExpression(QStringLiteral("[,，]")));
@@ -1346,8 +1345,7 @@ QWidget* flag(Symbol symbol, const QString& title, const QString& subtitle)
 {
     auto* card = new QWidget;
     auto* layout = new QHBoxLayout(card);
-    auto* image = new QLabel;
-    image->setPixmap(symbolThumbnail(symbol, QSize(90, 59)));
+    auto* image = new ClothFlag(symbolThumbnail(symbol, QSize(312, 208)), card);
     image->setAccessibleName(title + QStringLiteral("旗帜"));
     auto* identity = new QVBoxLayout;
     identity->addWidget(label(title, "identity"));
@@ -1377,7 +1375,7 @@ bool validateData(const DistrictData& data, const QVector<Clause>& clauses,
             routesValid = false;
         }
     }
-    return data.valid && routesValid && clauses.size() == 207 && procedures.size() >= 30
+    return data.valid && routesValid && clauses.size() == 206 && procedures.size() >= 30
         && totals.value(QStringLiteral("加盟州")) == 9 && totals.value(QStringLiteral("联邦直辖区")) == 1
         && totals.value(QStringLiteral("联邦海外属地")) == 29 && totals.value(QStringLiteral("大区")) == 8
         && originalProvinces == 86 && totals.value(QStringLiteral("广域市")) == 42;
@@ -1447,7 +1445,7 @@ Desk::Desk()
         if (clause.id.startsWith("TR.VI.") || clause.id.startsWith("TR.V.") || clause.id == "FU.34"
             || clause.id == "FU.20" || clause.id == "TR.I.iv")
             references[clause.id].append(districtName);
-        if (QStringList{"FU.9", "TR.II.i", "TR.II.ii", "TR.III.xxvi", "TR.III.lii", "TR.VII.ii", "TR.NOTE"}.contains(clause.id))
+        if (QStringList{"FU.9", "TR.II.i", "TR.II.ii", "TR.III.xxvi", "TR.III.lii", "TR.NOTE"}.contains(clause.id))
             references[clause.id].append(electionName);
         if (clause.id == "FU.17" || clause.id == "FU.18")
             references[clause.id].append(federalElectionName);
@@ -1565,18 +1563,14 @@ Desk::Desk()
         details->addWidget(label(QStringLiteral("联邦同盟 / 加盟州"), "muted"));
         QString asset = state;
         asset.chop(QStringLiteral("_State").size());
-        const QPixmap flagImage(QString(resource) + "assets/" + asset.toLower() + "/flag.png");
+        const auto directory = asset.toLower();
+        const auto basename = QString(directory).replace('_', '-');
+        const QPixmap flagImage(QString(resource) + "assets/" + directory + '/' + basename + "-flag.png");
         if (!flagImage.isNull()) {
-            QString caption = QStringLiteral("现实旗帜参考");
-            if (state == "Svalbard_State" || state == "Jan_Mayen_State")
-                caption = QStringLiteral("加盟州设定旗帜");
-            else if (state == "French_Guiana_State" || state == "Saint_Pierre_and_Miquelon_State")
-                caption += QStringLiteral(" · 地方非官方旗帜");
-            auto* flagPreview = new QLabel;
-            flagPreview->setPixmap(flagImage.scaled(160, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            flagPreview->setAccessibleName(name + caption);
+            auto* flagPreview = new ClothFlag(flagImage.scaled(492, 330, Qt::KeepAspectRatio, Qt::SmoothTransformation), profile);
+            flagPreview->setFixedSize(164, 110);
+            flagPreview->setAccessibleName(name + QStringLiteral("州旗"));
             details->addWidget(flagPreview, 0, Qt::AlignLeft);
-            details->addWidget(label(caption, "muted"));
         }
         details->addWidget(label(QStringLiteral("参考驻地 %1  ·  配置人口 %2")
             .arg(displayValue(reference.value(1)), localNumber(row[4]))));

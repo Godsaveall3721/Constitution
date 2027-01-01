@@ -37,15 +37,18 @@ int main()
     check(federation.forecastFederalDelegation(0)[socialistParty] == 0, "Republic contributes no Socialist federal delegates");
     check(federation.election.house[socialistParty] == 0 && federation.senate()[socialistParty] == 0,
           "Republic two-chamber admission rule");
+    check(!reachesRepublicAdmission(99, 1000) && reachesRepublicAdmission(100, 1000)
+          && reachesRepublicAdmission(101, 1000) && !reachesRepublicAdmission(0, 0),
+          "Republic admission includes exactly ten percent of a valid vote");
     Campaign socialist(chambers);
     socialist.player = socialistParty;
     socialist.mandate = 15;
     for (int i = 0; i < 8; ++i)
         socialist.campaignIn(0);
-    const auto lowerThreshold = socialist.forecastHouse(5);
-    check(lowerThreshold.votes[socialistParty] > 0 && lowerThreshold.house[socialistParty] == 0
-          && lowerThreshold.directSenate[socialistParty] == 0,
-          "under either constitutional threshold Socialist votes count but win no seats");
+    const auto socialistForecast = socialist.forecastHouse();
+    check(socialistForecast.votes[socialistParty] > 0 && socialistForecast.house[socialistParty] == 0
+          && socialistForecast.directSenate[socialistParty] == 0,
+          "Socialist votes count below the ten percent admission threshold");
 
     Campaign game(chambers);
     check(game.advance() == Result::PendingEvent, "do not skip a due election");
@@ -54,7 +57,7 @@ int main()
     for (int i = 0; i < 8; ++i)
         check(game.campaignIn(0) == Result::Done, "campaign resources");
     check(game.campaignIn(0) == Result::NoPoints, "campaign resources cannot overdraw");
-    check(game.electHouse(49, 10) == Result::Done, "regular election");
+    check(game.electHouse(49) == Result::Done, "regular election");
     check(total(game.election.house) == newHouseSize && total(game.election.directSenate) == 56, "seat counts");
     for (int i = 0; i < regionCount; ++i)
         check(total(game.election.regionSeats[i]) == chambers.population[i] / citizensPerHouseSeat,
@@ -116,20 +119,20 @@ int main()
           "district just below a second quota cannot receive a second seat");
 
     Campaign direct(chambers, Scenario::Direct);
-    check(direct.electHouse(50, 5) == Result::Done && direct.nextMode == Mode::Direct, "half is enough in referendum");
+    check(direct.electHouse(50) == Result::Done && direct.nextMode == Mode::Direct, "half is enough in referendum");
     check(direct.electOtherHouses() == Result::Done && direct.renewCongress() == Result::Done, "federal congress seated");
     const auto federalSeats = direct.federalHouse;
     check(direct.chooseSenate(true, 32, 1) == Result::Locked, "joint cabinet only in assembly mode");
     check(direct.nominatePremier(0, 7, 6) == Result::Done && direct.appointPremier(false) == Result::Done, "direct-mode confidence vote");
     check(direct.noConfidence(0, all, false) == Result::Done && direct.caretaker == 0, "direct-mode no-confidence leaves caretaker");
-    check(direct.earlyElection(21, 10) == Result::TooSoon, "first twelve months protected");
+    check(direct.earlyElection(21) == Result::TooSoon, "first twelve months protected");
     direct.advance();
     direct.advance();
-    check(direct.earlyElection(20, 10) == Result::Locked, "early-election procedural case still pending");
+    check(direct.earlyElection(20) == Result::Locked, "early-election procedural case still pending");
     direct.player = 1;
     for (int i = 0; i < 8; ++i)
         direct.campaignIn(0);
-    check(direct.earlyElection(21, 10) == Result::Done && direct.election.house != federalSeats
+    check(direct.earlyElection(21) == Result::Done && direct.election.house != federalSeats
           && direct.federalHouse == federalSeats && total(direct.federalDelegation(4)) == 63,
           "early state election changes the state chamber and preserves federal members");
     check(direct.houseDue == 48 && !direct.termReferendumHeld && direct.nextMode == Mode::Direct, "early election preserves dates and presidential mode");

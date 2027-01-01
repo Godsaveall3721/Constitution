@@ -49,6 +49,7 @@ struct PresidentialRace {
 int support(const Parties& chamber, int partyMask);
 int total(const Parties& chamber);
 Parties apportion(const Parties& weights, int seats);
+bool reachesRepublicAdmission(int votes, int validVotes);
 
 class Campaign {
 public:
@@ -86,9 +87,9 @@ public:
 
     Result advance();
     Result campaignIn(int region);
-    Election forecastHouse(int thresholdPercent) const;
+    Election forecastHouse() const;
     int districtHouseSeats(int region) const;
-    Result electHouse(int referendumYes, int thresholdPercent);
+    Result electHouse(int referendumYes);
     Result electOtherHouses();
     Result renewCongress();
     PresidentialRace previewPresident(int transferToLeader, int federalLean) const;
@@ -97,8 +98,10 @@ public:
     Result nominatePremier(int candidate, int partyMask, int concessions);
     Result appointPremier(bool refuse);
     Result noConfidence(int successor, int partyMask, bool fromSenate);
-    Result earlyElection(int daysWithoutReplacement, int thresholdPercent);
-    BillStatus stateBill(BillKind kind, int houseBloc, int senateBloc, bool houseReconsider);
+    Result earlyElection(int daysWithoutReplacement);
+    BillStatus stateBill(BillKind kind, int houseBloc, int senateBloc, bool houseReconsider) const;
+    bool maintainsStateBill(BillKind kind, int houseBloc, int senateBloc) const;
+    void recordStateBill(BillKind kind, bool supportedByPlayer);
     void recordFederalBill(bool passed);
     Parties senate() const;
     Parties federalDelegation(int state) const;
@@ -107,7 +110,6 @@ public:
     bool decode(const std::string& input);
 
 private:
-    Election makeElection(int thresholdPercent) const;
     void seatHouse(Election elected, bool refreshSenate);
     LegislatureConfig legislature_;
     std::array<Parties, otherStateCount> electedOtherHouses_{};

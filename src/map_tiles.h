@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 
 class QPainter;
 class QWidget;
@@ -18,12 +19,14 @@ class QWidget;
 struct MapTileScene {
     QVector<MapAtlasFeature> features;
     QVector<QPainterPath> paths;
+    QVector<std::optional<QPainterPath>> exteriors;
 
     void add(const QPainterPath& path, MapAtlasRole role, MapAtlasFocus focus,
-             QRgb tint = 0, bool reference = false);
+             QRgb tint = 0, bool reference = false, const std::optional<QPainterPath>& exterior = {});
 };
 
-void paintAtlasPath(QPainter& painter, const QPainterPath& path, MapAtlasStyle style);
+void paintAtlasPath(QPainter& painter, const QPainterPath& path, MapAtlasStyle style,
+                    const std::optional<QPainterPath>& exterior = {});
 
 // The widget composites images. Pool workers rasterize independent images from the same scene.
 class MapTileCache {
