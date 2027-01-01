@@ -1,0 +1,71 @@
+# name,kind,label,seat_name,population,parent
+东部区 (IS_7_Region),参考统计区,Austurland；冰岛地区统计用分区,-,-,Iceland_State
+南部区 (IS_8_Region),参考统计区,Suðurland；冰岛地区统计用分区,-,-,Iceland_State
+南半岛区 (IS_2_Region),参考统计区,Suðurnes；冰岛地区统计用分区,-,-,Iceland_State
+首都区 (IS_1_Region),参考统计区,Höfuðborgarsvæði；冰岛地区统计用分区,-,-,Iceland_State
+西部区 (IS_3_Region),参考统计区,Vesturland；冰岛地区统计用分区,-,-,Iceland_State
+西峡湾区 (IS_4_Region),参考统计区,Vestfirðir；冰岛地区统计用分区,-,-,Iceland_State
+西北区 (IS_5_Region),参考统计区,Norðurland vestra；冰岛地区统计用分区,-,-,Iceland_State
+东北区 (IS_6_Region),参考统计区,Norðurland eystra；冰岛地区统计用分区,-,-,Iceland_State
+Reykjavíkurborg (IS_0000_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Kópavogsbær (IS_1000_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Seltjarnarnesbær (IS_1100_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Garðabær (IS_1300_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Hafnarfjarðarkaupstaður (IS_1400_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Mosfellsbær (IS_1604_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Kjósarhreppur (IS_1606_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Reykjanesbær (IS_2000_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Grindavíkurbær (IS_2300_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Sveitarfélagið Vogar (IS_2506_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Suðurnesjabær (IS_2510_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Akraneskaupstaður (IS_3000_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Skorradalshreppur (IS_3506_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Hvalfjarðarsveit (IS_3511_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Borgarbyggð (IS_3609_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Grundarfjarðarbær (IS_3709_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Eyja- og Miklaholtshreppur (IS_3713_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Snæfellsbær (IS_3714_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Sveitarfélagið Stykkishólmur (IS_3716_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Dalabyggð (IS_3811_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Bolungarvíkurkaupstaður (IS_4100_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Ísafjarðarbær (IS_4200_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Reykhólahreppur (IS_4502_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Vesturbyggð (IS_4604_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Súðavíkurhreppur (IS_4803_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Árneshreppur (IS_4901_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Kaldrananeshreppur (IS_4902_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Strandabyggð (IS_4911_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Húnaþing vestra (IS_5508_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Sveitarfélagið Skagaströnd (IS_5609_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Húnabyggð (IS_5613_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Skagafjörður (IS_5716_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Akureyrarbær (IS_6000_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Norðurþing (IS_6100_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Fjallabyggð (IS_6250_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Dalvíkurbyggð (IS_6400_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Eyjafjarðarsveit (IS_6513_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Hörgársveit (IS_6515_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Svalbarðsstrandarhreppur (IS_6601_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Grýtubakkahreppur (IS_6602_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Tjörneshreppur (IS_6611_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Þingeyjarsveit (IS_6613_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Langanesbyggð (IS_6710_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Fjarðabyggð (IS_7300_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Múlaþing (IS_7400_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Vopnafjarðarhreppur (IS_7502_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Fljótsdalshreppur (IS_7505_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Vestmannaeyjabær (IS_8000_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Sveitarfélagið Árborg (IS_8200_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Sveitarfélagið Hornafjörður (IS_8401_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Mýrdalshreppur (IS_8508_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Skaftárhreppur (IS_8509_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Ásahreppur (IS_8610_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Rangárþing eystra (IS_8613_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Rangárþing ytra (IS_8614_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Hrunamannahreppur (IS_8710_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Hveragerðisbær (IS_8716_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Sveitarfélagið Ölfus (IS_8717_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Grímsnes- og Grafningshreppur (IS_8719_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Skeiða- og Gnúpverjahreppur (IS_8720_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Bláskógabyggð (IS_8721_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State
+Flóahreppur (IS_8722_Municipality),参考市镇,冰岛 IS 50V 2024-06-26 市镇数据,-,-,Iceland_State

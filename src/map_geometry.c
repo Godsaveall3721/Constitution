@@ -1,0 +1,53 @@
+#include "map_geometry.h"
+
+MapTransform map_transform(double width, double height, double span_x, double span_y,
+                           MapPoint center, double zoom)
+{
+    const double inner_width = width > 25.0 ? width - 24.0 : 1.0;
+    const double inner_height = height > 25.0 ? height - 24.0 : 1.0;
+    const double scale_x = inner_width / span_x;
+    const double scale_y = inner_height / span_y;
+    const double scale = (scale_x < scale_y ? scale_x : scale_y) * zoom;
+    const MapTransform result = {scale, width / 2.0 - center.x * scale,
+                                height / 2.0 - center.y * scale};
+    return result;
+}
+
+MapPoint map_project(MapTransform transform, MapPoint point)
+{
+    const MapPoint pixel = {point.x * transform.scale + transform.offset_x,
+                            point.y * transform.scale + transform.offset_y};
+    return pixel;
+}
+
+MapPoint map_unproject(MapTransform transform, MapPoint pixel)
+{
+    const MapPoint point = {(pixel.x - transform.offset_x) / transform.scale,
+                            (pixel.y - transform.offset_y) / transform.scale};
+    return point;
+}
+
+double map_distance_squared(MapPoint first, MapPoint second)
+{
+    const double dx = first.x - second.x;
+    const double dy = first.y - second.y;
+    return dx * dx + dy * dy;
+}
+
+int map_ring_contains(const MapPoint *ring, size_t count, MapPoint point)
+{
+    int inside = 0;
+    if (count < 3)
+        return inside;
+
+    for (size_t current = 0, previous = count - 1; current < count; previous = current++) {
+        const MapPoint a = ring[previous];
+        const MapPoint b = ring[current];
+        if ((a.y > point.y) != (b.y > point.y)) {
+            const double crossing = a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y);
+            if (point.x < crossing)
+                inside = !inside;
+        }
+    }
+    return inside;
+}

@@ -1,0 +1,75 @@
+# name,kind,label,seat_name,population,parent
+东区 (Malta_Eastern_Region),参考行政区,2022 年起的地方大区,-,-,Malta_State
+Tas-Sliema (MT_56_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+San Ġiljan (MT_48_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+Pembroke (MT_40_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+Ħal Lija (MT_24_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+Is-Swieqi (MT_57_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+Ħal Għargħur (MT_15_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+L-Iklin (MT_19_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+Birkirkara (MT_04_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+Il-Gżira (MT_12_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+Ta' Xbiex (MT_58_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+Tal-Pietà (MT_41_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+L-Imsida (MT_34_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Eastern_Region
+戈佐区 (Malta_Gozo_Region),参考行政区,2022 年起的地方大区,-,-,Malta_State
+San Lawrenz (MT_50_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Ta' Kerċem (MT_22_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Il-Munxar (MT_36_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Ta' Sannat (MT_52_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Għajnsielem (MT_13_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Il-Qala (MT_42_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+In-Nadur (MT_37_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Ix-Xagħra (MT_61_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Iż-Żebbuġ (Għawdex) (MT_65_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+L-Għasri (MT_16_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+L-Għarb (MT_14_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Ir-Rabat (Għawdex) (MT_45_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Il-Fontana (MT_10_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+Ix-Xewkija (MT_62_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Gozo_Region
+北区 (Malta_Northern_Region),参考行政区,2022 年起的地方大区,-,-,Malta_State
+In-Naxxar (MT_38_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+San Pawl il-Baħar (MT_51_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+Il-Mellieħa (MT_30_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+L-Imġarr (MT_31_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+Il-Mosta (MT_32_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+Ħ'Attard (MT_01_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+L-Imtarfa (MT_35_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+San Ġwann (MT_49_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+Ħal Balzan (MT_02_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Northern_Region
+港区 (Malta_Port_Region),参考行政区,2022 年起的地方大区,-,-,Malta_State
+Il-Kalkara (MT_21_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Il-Belt Valletta (MT_60_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Ħaż-Żabbar (MT_64_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Ix-Xgħajra (MT_63_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Il-Fgura (MT_08_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Ħal Tarxien (MT_59_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Paola (MT_39_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Floriana (MT_09_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+L-Isla (MT_20_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Bormla (MT_06_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+Il-Birgu (MT_03_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Port_Region
+南区 (Malta_Southern_Region),参考行政区,2022 年起的地方大区,-,-,Malta_State
+Birżebbuġa (MT_05_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Marsaxlokk (MT_28_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Marsaskala (MT_27_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Ħal Qormi (MT_43_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Santa Venera (MT_54_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Il-Ħamrun (MT_18_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Il-Marsa (MT_26_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Ħal Luqa (MT_25_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Ħal Għaxaq (MT_17_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Iż-Żejtun (MT_67_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Santa Luċija (MT_53_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+Il-Gudja (MT_11_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Southern_Region
+西区 (Malta_Western_Region),参考行政区,2022 年起的地方大区,-,-,Malta_State
+Ir-Rabat (Malta) (MT_46_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+Ħad-Dingli (MT_07_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+Is-Siġġiewi (MT_55_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+Il-Qrendi (MT_44_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+Iż-Żurrieq (MT_68_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+L-Imdina (MT_29_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+Ħaż-Żebbuġ (Malta) (MT_66_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+L-Imqabba (MT_33_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+Ħal Kirkop (MT_23_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region
+Ħal Safi (MT_47_Local_Council),参考市镇,马耳他地方议会；边界来自 Natural Earth,-,-,Malta_Western_Region

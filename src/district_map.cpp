@@ -6,7 +6,7 @@
 #include <QHelpEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QLineF>
+#include <QJsonObject>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -28,8 +28,19 @@ QColor markerColor(DistrictMapPoint::Kind kind)
     case Kind::Territory: return QColor("#1f746c");
     case Kind::Province: return QColor("#765986");
     case Kind::City: return QColor("#ad573c");
+    case Kind::Reference: return QColor("#305a8c");
     default: return QColor("#245680");
     }
+}
+
+MapPoint coordinates(const QPointF& point)
+{
+    return {point.x(), point.y()};
+}
+
+QPointF pixelPoint(MapPoint point)
+{
+    return QPointF(point.x, point.y);
 }
 
 } // namespace
@@ -58,13 +69,49 @@ QPainterPath readDistrictBasemap()
     return land;
 }
 
-DistrictMap::DistrictMap(const QPainterPath& land, QVector<DistrictMapPoint> points, Select select)
-    : land_(land), points_(std::move(points)), select_(std::move(select))
+QMap<QString, DistrictBoundary> readDistrictBoundaries()
+{
+    QFile file(":/constitution/data/district_map_boundaries.json");
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+
+    QMap<QString, DistrictBoundary> boundaries;
+    const auto shapes = QJsonDocument::fromJson(file.readAll()).object();
+    for (auto it = shapes.constBegin(); it != shapes.constEnd(); ++it) {
+        DistrictBoundary shape;
+        shape.outline.setFillRule(Qt::OddEvenFill);
+        for (const auto& ring : it.value().toArray()) {
+            QVector<MapPoint> points;
+            QPolygonF polygon;
+            for (const auto& entry : ring.toArray()) {
+                const auto point = entry.toArray();
+                if (point.size() == 2 && point[0].isDouble() && point[1].isDouble()) {
+                    const MapPoint location{point[0].toDouble(), -point[1].toDouble()};
+                    points.append(location);
+                    polygon.append(pixelPoint(location));
+                }
+            }
+            if (points.size() >= 4) {
+                shape.rings.append(std::move(points));
+                shape.outline.addPolygon(polygon);
+                shape.outline.closeSubpath();
+            }
+        }
+        if (!shape.outline.isEmpty())
+            boundaries.insert(it.key(), std::move(shape));
+    }
+    return boundaries;
+}
+
+DistrictMap::DistrictMap(const QPainterPath& land, QMap<QString, DistrictBoundary> boundaries,
+                         QVector<DistrictMapPoint> points, Select select)
+    : land_(land), boundaries_(std::move(boundaries)), points_(std::move(points)), select_(std::move(select))
 {
     setObjectName("districtMap");
     setAccessibleName(QStringLiteral("行政区划地图"));
     setMinimumHeight(165);
     setCursor(Qt::OpenHandCursor);
+    setMouseTracking(true);
     resetView();
 }
 
@@ -75,6 +122,8 @@ DistrictMap::Layer DistrictMap::layerFor(DistrictMapPoint::Kind kind)
         return Layer::Regions;
     if (kind == Kind::Province || kind == Kind::City)
         return Layer::Local;
+    if (kind == Kind::Reference)
+        return Layer::Reference;
     return Layer::Federal;
 }
 
@@ -88,26 +137,23 @@ void DistrictMap::setLayer(Layer layer)
 
 QRectF DistrictMap::viewBounds() const
 {
-    return layer_ == Layer::Federal ? QRectF(-180, -84, 360, 147) : QRectF(-14, -72, 60, 39);
+    return layer_ == Layer::Federal || layer_ == Layer::Reference
+        ? QRectF(-180, -84, 360, 147) : QRectF(-14, -72, 60, 39);
 }
 
 void DistrictMap::resetView()
 {
     zoom_ = 1.0;
     center_ = viewBounds().center();
+    referenceParent_.clear();
+    hovered_.clear();
     update();
 }
 
-QTransform DistrictMap::mapTransform() const
+MapTransform DistrictMap::mapTransform() const
 {
     const auto bounds = viewBounds();
-    const double scale = zoom_ * qMin(qMax(1.0, width() - 24.0) / bounds.width(),
-                                      qMax(1.0, height() - 24.0) / bounds.height());
-    QTransform transform;
-    transform.translate(width() / 2.0, height() / 2.0);
-    transform.scale(scale, scale);
-    transform.translate(-center_.x(), -center_.y());
-    return transform;
+    return map_transform(width(), height(), bounds.width(), bounds.height(), coordinates(center_), zoom_);
 }
 
 void DistrictMap::moveCenter(const QPointF& point)
@@ -122,19 +168,58 @@ void DistrictMap::setSelected(const QString& id)
     const auto transform = mapTransform();
     for (const auto& point : points_) {
         if (point.id == id && layerFor(point.kind) == layer_) {
-            if (!QRectF(rect()).adjusted(20, 20, -20, -20).contains(transform.map(point.position)))
+            if (layer_ == Layer::Reference && referenceParent_ != point.parent) {
+                referenceParent_ = point.parent;
+                const auto parent = boundaries_.constFind(point.parent);
+                if (parent != boundaries_.cend() && parent->outline.boundingRect().contains(point.position))
+                    fitBounds(parent->outline.boundingRect());
+                else
+                    fitSelected();
+            } else if (!QRectF(rect()).adjusted(20, 20, -20, -20).contains(
+                           pixelPoint(map_project(transform, coordinates(point.position))))) {
                 moveCenter(point.position);
+            }
             break;
         }
     }
     update();
 }
 
+bool DistrictMap::onLayer(const DistrictMapPoint& point) const
+{
+    return layerFor(point.kind) == layer_
+        && (layer_ != Layer::Reference || referenceParent_.isEmpty() || referenceParent_ == point.parent);
+}
+
+void DistrictMap::fitBounds(const QRectF& bounds)
+{
+    const auto world = viewBounds();
+    const auto fit = map_transform(width(), height(), qMax(0.025, bounds.width() * 1.24),
+                                   qMax(0.025, bounds.height() * 1.24), {}, 1.0);
+    const auto base = map_transform(width(), height(), world.width(), world.height(), {}, 1.0);
+    zoom_ = qBound(0.8, fit.scale / base.scale, 2048.0);
+    moveCenter(bounds.center());
+}
+
+void DistrictMap::fitSelected()
+{
+    for (const auto& point : points_) {
+        if (point.id != selected_ || !onLayer(point))
+            continue;
+        const auto shape = boundaries_.constFind(point.id);
+        const auto bounds = shape == boundaries_.cend()
+            ? QRectF(point.position - QPointF(0.4, 0.3), QSizeF(0.8, 0.6))
+            : shape->outline.boundingRect();
+        fitBounds(bounds);
+        return;
+    }
+}
+
 void DistrictMap::zoomAt(double factor, const QPointF& pixel)
 {
-    const auto anchor = mapTransform().inverted().map(pixel);
-    zoom_ = qBound(0.8, zoom_ * factor, 64.0);
-    moveCenter(center_ + anchor - mapTransform().inverted().map(pixel));
+    const auto anchor = pixelPoint(map_unproject(mapTransform(), coordinates(pixel)));
+    zoom_ = qBound(0.8, zoom_ * factor, 2048.0);
+    moveCenter(center_ + anchor - pixelPoint(map_unproject(mapTransform(), coordinates(pixel))));
 }
 
 void DistrictMap::zoomIn() { zoomAt(1.3, QRectF(rect()).center()); }
@@ -145,14 +230,14 @@ QVector<DistrictMap::Marker> DistrictMap::visibleMarkers() const
     QVector<Marker> result;
     const auto transform = mapTransform();
     for (const auto& point : points_) {
-        if (layerFor(point.kind) != layer_)
+        if (!onLayer(point))
             continue;
-        const auto pixel = transform.map(point.position);
+        const auto pixel = pixelPoint(map_project(transform, coordinates(point.position)));
         if (!QRectF(rect()).contains(pixel))
             continue;
         bool grouped = false;
         for (auto& marker : result) {
-            if (QLineF(marker.pixel, pixel).length() <= 19.0) {
+            if (map_distance_squared(coordinates(marker.pixel), coordinates(pixel)) <= 19.0 * 19.0) {
                 marker.districts.append(&point);
                 grouped = true;
                 break;
@@ -166,13 +251,39 @@ QVector<DistrictMap::Marker> DistrictMap::visibleMarkers() const
 
 DistrictMap::Marker DistrictMap::markerAt(const QPointF& pixel) const
 {
-    double closest = 12.0;
+    double closest = 12.0 * 12.0;
     Marker found;
     for (const auto& marker : visibleMarkers()) {
-        const auto distance = QLineF(pixel, marker.pixel).length();
+        const auto distance = map_distance_squared(coordinates(pixel), coordinates(marker.pixel));
         if (distance <= closest) {
             found = marker;
             closest = distance;
+        }
+    }
+    return found;
+}
+
+const DistrictMapPoint* DistrictMap::boundaryAt(const QPointF& pixel) const
+{
+    const auto location = map_unproject(mapTransform(), coordinates(pixel));
+    const DistrictMapPoint* found = nullptr;
+    double smallest = 0;
+    for (const auto& point : points_) {
+        if (!onLayer(point))
+            continue;
+        const auto boundary = boundaries_.constFind(point.id);
+        if (boundary == boundaries_.cend())
+            continue;
+        const auto bounds = boundary->outline.boundingRect();
+        const double area = bounds.width() * bounds.height();
+        if ((found && area >= smallest) || !bounds.contains(pixelPoint(location)))
+            continue;
+        bool inside = false;
+        for (const auto& ring : boundary->rings)
+            inside ^= map_ring_contains(ring.constData(), static_cast<size_t>(ring.size()), location) != 0;
+        if (inside) {
+            found = &point;
+            smallest = area;
         }
     }
     return found;
@@ -183,7 +294,8 @@ void DistrictMap::paintEvent(QPaintEvent*)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), QColor("#e0edf4"));
-    const auto transform = mapTransform();
+    const auto map = mapTransform();
+    const QTransform transform(map.scale, 0, 0, map.scale, map.offset_x, map.offset_y);
     painter.setPen(QPen(QColor("#c3d6df"), 1, Qt::DotLine));
     for (int longitude = -180; longitude <= 180; longitude += 15)
         painter.drawLine(transform.map(QPointF(longitude, -90)), transform.map(QPointF(longitude, 90)));
@@ -192,6 +304,34 @@ void DistrictMap::paintEvent(QPaintEvent*)
     painter.setPen(QPen(QColor("#acb9af"), 1));
     painter.setBrush(QColor("#f4f2e9"));
     painter.drawPath(transform.map(land_));
+
+    if (layer_ == Layer::Reference) {
+        for (const auto& point : points_) {
+            if (!onLayer(point))
+                continue;
+            const auto boundary = boundaries_.constFind(point.id);
+            if (boundary != boundaries_.cend() && transform.mapRect(boundary->outline.boundingRect()).intersects(rect()))
+                painter.fillPath(transform.map(boundary->outline), QColor("#f4f2e9"));
+        }
+    }
+    for (const auto& point : points_) {
+        if (!onLayer(point))
+            continue;
+        const auto boundary = boundaries_.constFind(point.id);
+        if (boundary == boundaries_.cend())
+            continue;
+        const auto pixels = transform.mapRect(boundary->outline.boundingRect());
+        const bool active = point.id == selected_;
+        const bool hover = point.id == hovered_;
+        if (!pixels.intersects(rect()) || (!active && !hover && pixels.width() < 8 && pixels.height() < 8))
+            continue;
+        const auto color = active ? QColor("#9b651b") : hover ? QColor("#254d76") : QColor("#687f83");
+        const auto stroke = point.kind == DistrictMapPoint::Kind::Region ? Qt::DashDotLine : Qt::DashLine;
+        painter.setPen(QPen(color, active ? 2.3 : 1.15, stroke));
+        painter.setBrush(active ? QBrush(QColor(236, 179, 70, 42))
+                                : hover ? QBrush(QColor(69, 123, 174, 33)) : QBrush(Qt::NoBrush));
+        painter.drawPath(transform.map(boundary->outline));
+    }
 
     QString activeLabel;
     QPointF activePixel;
@@ -208,7 +348,7 @@ void DistrictMap::paintEvent(QPaintEvent*)
         }
         const int radius = count > 1 ? 10 : 6;
         if (selected) {
-            painter.setPen(QPen(QColor("#aa7828"), 2));
+            painter.setPen(QPen(QColor("#aa7828"), 1.8, Qt::DashLine));
             painter.setBrush(Qt::NoBrush);
             painter.drawEllipse(marker.pixel, radius + 3, radius + 3);
         }
@@ -254,13 +394,23 @@ void DistrictMap::mousePressEvent(QMouseEvent* event)
 
 void DistrictMap::mouseMoveEvent(QMouseEvent* event)
 {
-    if (!(event->buttons() & Qt::LeftButton))
+    if (!(event->buttons() & Qt::LeftButton)) {
+        const auto marker = markerAt(event->pos());
+        const auto* point = marker.districts.isEmpty() ? boundaryAt(event->pos()) : marker.districts.front();
+        const auto id = point ? point->id : QString{};
+        if (hovered_ != id) {
+            hovered_ = id;
+            setCursor(point ? Qt::PointingHandCursor : Qt::OpenHandCursor);
+            update();
+        }
         return QWidget::mouseMoveEvent(event);
+    }
     if (dragging_ || (event->pos() - press_).manhattanLength() >= QApplication::startDragDistance()) {
         dragging_ = true;
         setCursor(Qt::ClosedHandCursor);
-        const auto inverse = mapTransform().inverted();
-        moveCenter(center_ + inverse.map(QPointF(previous_)) - inverse.map(QPointF(event->pos())));
+        const auto transform = mapTransform();
+        moveCenter(center_ + pixelPoint(map_unproject(transform, coordinates(previous_)))
+                           - pixelPoint(map_unproject(transform, coordinates(event->pos()))));
         previous_ = event->pos();
     }
     event->accept();
@@ -286,17 +436,25 @@ void DistrictMap::mouseReleaseEvent(QMouseEvent* event)
             connect(choice, &QAction::triggered, this, [this, district] { select_(district->id); });
         }
         choices.exec(mapToGlobal(event->pos()));
+    } else if (const auto* boundary = boundaryAt(event->pos())) {
+        select_(boundary->id);
     }
 }
 
 void DistrictMap::wheelEvent(QWheelEvent* event)
 {
-    zoomAt(std::pow(1.3, event->angleDelta().y() / 120.0), event->position());
+    const double steps = event->angleDelta().y() != 0 ? event->angleDelta().y() / 120.0
+                                                      : event->pixelDelta().y() / 60.0;
+    zoomAt(std::pow(1.3, steps), event->position());
     event->accept();
 }
 
 bool DistrictMap::event(QEvent* event)
 {
+    if (event->type() == QEvent::Leave && !hovered_.isEmpty()) {
+        hovered_.clear();
+        update();
+    }
     if (event->type() != QEvent::ToolTip)
         return QWidget::event(event);
     const auto* help = static_cast<QHelpEvent*>(event);
@@ -305,6 +463,8 @@ bool DistrictMap::event(QEvent* event)
         QToolTip::showText(help->globalPos(), marker.districts.front()->name, this);
     else if (!marker.districts.isEmpty())
         QToolTip::showText(help->globalPos(), QStringLiteral("点击选择 %1 个区划").arg(marker.districts.size()), this);
+    else if (const auto* boundary = boundaryAt(help->pos()))
+        QToolTip::showText(help->globalPos(), boundary->name, this);
     else
         return QWidget::event(event);
     return true;
