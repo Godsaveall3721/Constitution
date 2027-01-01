@@ -8,9 +8,16 @@ namespace sim {
 constexpr int partyCount = 3;
 constexpr int regionCount = 8;
 constexpr int otherStateCount = 8;
+constexpr int candidateCount = 15;
 using Parties = std::array<int, partyCount>;
 using Regions = std::array<int, regionCount>;
 using OtherStates = std::array<int, otherStateCount>;
+using StateVoteWeights = std::array<Parties, otherStateCount>;
+inline constexpr Parties defaultCandidates{0, 1, 2};
+constexpr int candidateParty(int candidate)
+{
+    return candidate >= 0 && candidate < candidateCount ? candidate % partyCount : -1;
+}
 inline constexpr Parties federalPartyBaseline{62, 30, 8};
 inline constexpr int socialistParty = 2;
 inline constexpr int republicAdmissionPercent = 10;
@@ -90,10 +97,10 @@ public:
     Election forecastHouse() const;
     int districtHouseSeats(int region) const;
     Result electHouse(int referendumYes);
-    Result electOtherHouses();
+    Result electOtherHouses(const StateVoteWeights* weights = nullptr);
     Result renewCongress();
-    PresidentialRace previewPresident(int transferToLeader, int federalLean) const;
-    Result electPresident(int transferToLeader, int federalLean);
+    PresidentialRace previewPresident(int transferToLeader, int federalLean, const Parties& candidates = defaultCandidates) const;
+    Result electPresident(int transferToLeader, int federalLean, const Parties& candidates = defaultCandidates);
     Result chooseSenate(bool takePart, int yes, int daysSinceOpening);
     Result nominatePremier(int candidate, int partyMask, int concessions);
     Result appointPremier(bool refuse);

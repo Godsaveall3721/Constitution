@@ -220,12 +220,19 @@ Parties Campaign::federalDelegation(int state) const
     return state == 0 ? federalHouse : federalOtherHouses_[state - 1];
 }
 
-Result Campaign::electOtherHouses()
+Result Campaign::electOtherHouses(const StateVoteWeights* weights)
 {
     if (month < federalDue || otherHouseMonth == month)
         return Result::TooSoon;
-    for (int i = 0; i < otherStateCount; ++i)
-        electedOtherHouses_[i] = forecastFederalDelegation(i + 1);
+    auto seats = electedOtherHouses_;
+    for (int i = 0; i < otherStateCount; ++i) {
+        const auto& support = weights ? (*weights)[i] : federalPartyBaseline;
+        if (std::any_of(support.cbegin(), support.cend(), [](int share) { return share < 0 || share > 100; })
+            || total(support) != 100)
+            return Result::Invalid;
+        seats[i] = apportion(support, legislature_.otherHouseSeats[i]);
+    }
+    electedOtherHouses_ = seats;
     otherHouseMonth = month;
     return Result::Done;
 }
@@ -244,11 +251,15 @@ Result Campaign::renewCongress()
     return Result::Done;
 }
 
-PresidentialRace Campaign::previewPresident(int transferToLeader, int federalLean) const
+PresidentialRace Campaign::previewPresident(int transferToLeader, int federalLean, const Parties& candidates) const
 {
     PresidentialRace race;
     if (houseMonth < 0 || transferToLeader < 0 || transferToLeader > 100 || federalLean < 0 || federalLean >= partyCount)
         return race;
+    for (int party = 0; party < partyCount; ++party) {
+        if (candidateParty(candidates[party]) != party)
+            return race;
+    }
     race.valid = true;
     Parties votes = election.votes;
     if (nextMode == Mode::Direct) {
@@ -271,8 +282,9 @@ PresidentialRace Campaign::previewPresident(int transferToLeader, int federalLea
                 votes[p] += delegation[p];
         }
     }
-    if (consecutiveTerms >= 2 && partyValid(president))
-        votes[president] = 0;
+    const int incumbentParty = candidateParty(president);
+    if (consecutiveTerms >= 2 && incumbentParty >= 0 && candidates[incumbentParty] == president)
+        votes[incumbentParty] = 0;
     race.first = votes;
     race.winner = majorityParty(votes);
     if (race.winner >= 0)
@@ -310,17 +322,18 @@ PresidentialRace Campaign::previewPresident(int transferToLeader, int federalLea
     return race;
 }
 
-Result Campaign::electPresident(int transferToLeader, int federalLean)
+Result Campaign::electPresident(int transferToLeader, int federalLean, const Parties& candidates)
 {
     if (month < presidentDue)
         return Result::TooSoon;
-    const auto race = previewPresident(transferToLeader, federalLean);
+    const auto race = previewPresident(transferToLeader, federalLean, candidates);
     if (!race.valid)
         return Result::Invalid;
     if (race.winner < 0)
         return Result::NoMajority;
-    consecutiveTerms = race.winner == president ? consecutiveTerms + 1 : 1;
-    president = race.winner;
+    const int elected = candidates[race.winner];
+    consecutiveTerms = elected == president ? consecutiveTerms + 1 : 1;
+    president = elected;
     if (currentMode != nextMode) {
         if (premier >= 0)
             caretaker = premier;
@@ -353,9 +366,10 @@ Result Campaign::nominatePremier(int candidate, int partyMask, int concessions)
 {
     if (houseMonth < 0 || premier >= 0)
         return Result::Locked;
-    if (!blocValid(partyMask) || !contains(partyMask, candidate))
+    const int party = candidateParty(candidate);
+    if (!blocValid(partyMask) || !contains(partyMask, party))
         return Result::Invalid;
-    const int partners = partyMask & ~(1 << candidate);
+    const int partners = partyMask & ~(1 << party);
     if (concessions < 0 || (concessions & ~allParties) || (concessions & partners) != partners
         || support(onePerParty, concessions) > 2)
         return Result::Invalid;
@@ -400,7 +414,7 @@ Result Campaign::noConfidence(int successor, int partyMask, bool fromSenate)
         return Result::Invalid;
     if (fromSenate && (currentMode != Mode::Assembly || senateChoice != SenateChoice::Joint))
         return Result::Locked;
-    if (currentMode == Mode::Assembly && (!contains(partyMask, successor) || successor == premier))
+    if (currentMode == Mode::Assembly && (!contains(partyMask, candidateParty(successor)) || successor == premier))
         return Result::Invalid;
     const auto& chamber = fromSenate ? election.directSenate : election.house;
     if (!law::passes(support(chamber, partyMask), total(chamber), law::Threshold::Majority))
@@ -480,7 +494,7 @@ void Campaign::recordFederalBill(bool passed)
 std::string Campaign::encode() const
 {
     std::ostringstream out;
-    out << "4 " << month << ' ' << houseDue << ' ' << federalDue << ' ' << presidentDue << ' '
+    out << "5 " << month << ' ' << houseDue << ' ' << federalDue << ' ' << presidentDue << ' '
         << houseMonth << ' ' << congressMonth << ' ' << points << ' ' << player << ' ' << president << ' '
         << consecutiveTerms << ' ' << premier << ' ' << caretaker << ' ' << coalition << ' ' << mandate << ' '
         << referendum << ' ' << refusedAppointments << ' ' << nominee << ' ' << nominationBloc << ' '
@@ -509,7 +523,7 @@ bool Campaign::decode(const std::string& input)
     Campaign copy(legislature_);
     std::istringstream in(input);
     int version, mode, next, senate;
-    if (!(in >> version) || (version != 2 && version != 3 && version != 4))
+    if (!(in >> version) || version < 2 || version > 5)
         return false;
     in >> copy.month >> copy.houseDue >> copy.federalDue >> copy.presidentDue
        >> copy.houseMonth >> copy.congressMonth >> copy.points >> copy.player >> copy.president
@@ -542,7 +556,7 @@ bool Campaign::decode(const std::string& input)
             return false;
     if (!readParties(copy.federalHouse) || !readParties(copy.indirectSenate) || !in)
         return false;
-    if (version == 4) {
+    if (version >= 4) {
         in >> copy.otherHouseMonth;
         for (auto& electionResult : copy.electedOtherHouses_)
             read(electionResult);
@@ -570,7 +584,7 @@ bool Campaign::decode(const std::string& input)
         return std::all_of(values.begin(), values.end(), [limit](int value) { return value >= 0 && value <= limit; });
     };
     if (!in || mode < 0 || mode > 1 || next < 0 || next > 1 || senate < 0 || senate > 2
-        || !partyValid(copy.player) || !partyValid(copy.president) || copy.month < 0 || copy.month > 1000000
+        || !partyValid(copy.player) || candidateParty(copy.president) < 0 || copy.month < 0 || copy.month > 1000000
         || copy.houseDue < copy.month || copy.federalDue < copy.month || copy.presidentDue < copy.month
         || copy.otherHouseMonth < -1 || copy.otherHouseMonth > copy.month
         || copy.points < 0 || copy.points > 8 || copy.referendum < 0 || copy.referendum > 100
@@ -582,8 +596,8 @@ bool Campaign::decode(const std::string& input)
         || !bounds(copy.election.house, version < 4 ? 400 : 100000)
         || !bounds(copy.federalHouse, version < 4 ? 96 : 100000)
         || !bounds(copy.election.directSenate, 56) || !bounds(copy.indirectSenate, 56)
-        || (!partyValid(copy.premier) && copy.premier != -1) || (!partyValid(copy.nominee) && copy.nominee != -1)
-        || (!partyValid(copy.caretaker) && copy.caretaker != -1))
+        || (candidateParty(copy.premier) < 0 && copy.premier != -1) || (candidateParty(copy.nominee) < 0 && copy.nominee != -1)
+        || (candidateParty(copy.caretaker) < 0 && copy.caretaker != -1))
         return false;
     for (const auto& seats : copy.election.regionSeats) {
         if (!bounds(seats, version < 4 ? 400 : 100000))

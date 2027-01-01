@@ -1,6 +1,6 @@
 # 加盟州旗帜参考
 
-以下 PNG 用于加盟州页面。理想国另有项目自己的旗徽。
+以下 PNG 用于加盟州页面的布料动画。文件名沿用理想国的 `<州名>-flag.png` 格式，例如 `saint_pierre_and_miquelon/saint-pierre-and-miquelon-flag.png`。
 
 | 目录 | 图案来源和使用口径 |
 | --- | --- |

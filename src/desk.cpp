@@ -2,6 +2,7 @@
 #include "campaign_view.h"
 #include "cloth_flag.h"
 #include "district_map.h"
+#include "form_input.h"
 #include "map_atlas.h"
 #include "rules.h"
 #include "symbols.h"
@@ -829,6 +830,31 @@ QWidget* makeBillPage(const QVector<Clause>& clauses, const Save& save)
     layout->addStretch();
 
     auto bill = std::make_shared<law::FederalBill>(BillKind::FederalExclusive);
+    auto* random = randomFill(page, [=] {
+        const auto stage = bill->stage();
+        if (stage == Stage::Congress) {
+            scope->setCurrentIndex(roll(0, scope->count() - 1));
+            proposer->setCurrentIndex(roll(0, proposer->count() - 1));
+            name->setText(scope->currentText() + QStringLiteral("议案"));
+        }
+        if (action->isEnabled())
+            action->setCurrentIndex(roll(0, action->count() - 1));
+        int offset = roll(0, 5);
+        if (stage == Stage::Council && scope->currentData().toInt() == 0 && action->currentIndex() == 1)
+            offset = 31;
+        day->setValue(qMin(1000000, bill->lastDay() + offset));
+        if (congress.widget->isEnabled()) {
+            congress.total->setValue(roll(900, 1600));
+            congress.yes->setValue(congress.total->value() * roll(42, 85) / 100);
+        }
+        if (council.widget->isEnabled()) {
+            council.total->setValue(9);
+            council.yes->setValue(roll(3, 9));
+        }
+        if (reason->isEnabled())
+            reason->setText(QStringLiteral("请补充预算估算和执行期限。"));
+    }, {name, scope, day, congress.widget, council.widget, action, reason});
+    buttons->insertWidget(0, random);
     const auto update = [=] {
         const auto stage = bill->stage();
         const bool exclusive = scope->currentData().toInt() == 0;
@@ -841,6 +867,7 @@ QWidget* makeBillPage(const QVector<Clause>& clauses, const Save& save)
         proposer->setEnabled(stage == Stage::Congress);
         day->setEnabled(!finished);
         apply->setEnabled(!finished);
+        random->setEnabled(!finished);
         congress.widget->setEnabled(congressVote);
         council.widget->setEnabled(councilVote);
         sameText->setEnabled(councilVote);
@@ -943,6 +970,7 @@ QWidget* makeBillPage(const QVector<Clause>& clauses, const Save& save)
         reason->clear();
         sameText->setChecked(false);
         update();
+        pulse(apply);
     });
     update();
     return page;
@@ -962,7 +990,7 @@ law::Threshold threshold(const QString& token)
 struct CheckResult { bool passed; QString detail; };
 using Check = std::function<CheckResult()>;
 
-Check addCheck(QFormLayout* form, const QJsonArray& descriptor)
+Check addCheck(QFormLayout* form, const QJsonArray& descriptor, QVector<std::function<void()>>& fillers)
 {
     const auto kind = descriptor[0].toString();
     const auto title = descriptor[1].toString();
@@ -971,6 +999,7 @@ Check addCheck(QFormLayout* form, const QJsonArray& descriptor)
         auto* box = new QCheckBox(QStringLiteral("已确认"));
         box->setAccessibleName(title);
         form->addRow(titleLabel, box);
+        fillers.append([box] { box->setChecked(false); });
         return [box, title] { return CheckResult{box->isChecked(), title}; };
     }
     if (kind == "vote" || kind == "quorum") {
@@ -979,6 +1008,12 @@ Check addCheck(QFormLayout* form, const QJsonArray& descriptor)
         fields.total->setAccessibleName(title + QStringLiteral("的基数"));
         form->addRow(titleLabel, fields.widget);
         const auto rule = threshold(descriptor[2].toString());
+        fillers.append([fields, rule] {
+            const int total = roll(40, 120);
+            fields.total->setValue(total);
+            fields.yes->setValue(qBound(0, law::requiredVotes(total, rule) + roll(-8, 8), total));
+            pulse(fields.widget);
+        });
         return [fields, rule, title, kind] {
             const auto value = fields.value();
             const int minimum = law::requiredVotes(value.total, rule);
@@ -996,6 +1031,10 @@ Check addCheck(QFormLayout* form, const QJsonArray& descriptor)
     form->addRow(titleLabel, value);
     const int low = descriptor[2].toInt();
     const int high = descriptor.size() > 3 ? descriptor[3].toInt() : low;
+    fillers.append([value, low, high] {
+        value->setValue(roll(qMax(0, low - 3), qMin(value->maximum(), high + 3)));
+        pulse(value);
+    });
     return [kind, value, title, low, high] {
         const int entered = value->value();
         const bool passed = entered >= 0 && (kind == "min" ? entered >= low
@@ -1037,8 +1076,9 @@ QWidget* makeProcedurePage(const QJsonArray& descriptions, QComboBox*& selector,
         auto* form = new QFormLayout;
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         QVector<Check> checks;
+        QVector<std::function<void()>> fillers;
         for (const auto& descriptor : entry.value("checks").toArray())
-            checks.append(addCheck(form, descriptor.toArray()));
+            checks.append(addCheck(form, descriptor.toArray(), fillers));
         container->addLayout(form);
         auto* subject = new QLineEdit;
         subject->setPlaceholderText(QStringLiteral("可填案号、涉事州、议院或地方区划"));
@@ -1047,6 +1087,11 @@ QWidget* makeProcedurePage(const QJsonArray& descriptions, QComboBox*& selector,
         evidence->setPlaceholderText(QStringLiteral("记录批准依据、决议或待核事实"));
         evidence->setMaximumHeight(90);
         container->addWidget(evidence);
+        container->addWidget(randomFill(formPage, [=] {
+            subject->setText(QStringLiteral("模拟样本 %1").arg(roll(100, 999)));
+            for (const auto& fill : fillers)
+                fill();
+        }, {subject}));
         auto* evaluate = new QPushButton(QStringLiteral("核对并保存结果"));
         container->addWidget(evaluate);
         auto* output = label({}, "result");
@@ -1093,6 +1138,12 @@ QWidget* makeElectionPage(const Save& save)
     modeLayout->addRow(regular);
     modeLayout->addRow(QStringLiteral("现行模式"), previous);
     modeLayout->addRow(QStringLiteral("附加案赞成 / 有效票"), modeVote.widget);
+    modeLayout->addRow(randomFill(page, [=] {
+        regular->setChecked(roll(0, 3) != 0);
+        previous->setCurrentIndex(roll(0, 1));
+        modeVote.total->setValue(1000);
+        modeVote.yes->setValue(roll(380, 650));
+    }, {regular, previous, modeVote.widget}));
     modeLayout->addRow(calculate);
     modeLayout->addRow(modeResult);
     layout->addWidget(modeBox);
@@ -1112,6 +1163,17 @@ QWidget* makeElectionPage(const Save& save)
     counts->setMaximumHeight(135);
     ranked->addWidget(candidates);
     ranked->addWidget(ballots);
+    ranked->addWidget(randomFill(page, [=] {
+        const QStringList names{QStringLiteral("玛尔塔·科瓦奇"), QStringLiteral("阿德里安·莫罗"), QStringLiteral("露西亚·贝里尼")};
+        candidates->setText(names.join(QStringLiteral("，")));
+        QStringList grouped;
+        for (int i = 0; i < names.size(); ++i) {
+            const int next = (i + roll(1, 2)) % names.size();
+            grouped << QStringLiteral("%1: %2 > %3 > %4").arg(roll(3, 17))
+                .arg(names[i], names[next], names[3 - i - next]);
+        }
+        ballots->setPlainText(grouped.join('\n'));
+    }, {candidates, ballots}));
     ranked->addWidget(count);
     ranked->addWidget(counts);
     layout->addWidget(election);
@@ -1122,6 +1184,10 @@ QWidget* makeElectionPage(const Save& save)
     auto* checkAdmission = new QPushButton(QStringLiteral("核验得票门槛"));
     auto* partyResult = label({}, "result");
     partyLayout->addRow(QStringLiteral("政党所得票 / 有效票"), party.widget);
+    partyLayout->addRow(randomFill(page, [=] {
+        party.total->setValue(1000);
+        party.yes->setValue(roll(70, 130));
+    }, {party.widget}));
     partyLayout->addRow(checkAdmission);
     partyLayout->addRow(partyResult);
     layout->addWidget(partyBox);
@@ -1139,6 +1205,13 @@ QWidget* makeElectionPage(const Save& save)
     governmentLayout->addRow(QStringLiteral("新一届众议院开会后（日）"), days);
     governmentLayout->addRow(QStringLiteral("直选参议员赞成参与组阁 / 全体直选席"), senate.widget);
     governmentLayout->addRow(QStringLiteral("总统与众议院多数"), sameParty);
+    governmentLayout->addRow(randomFill(page, [=] {
+        presidentMode->setCurrentIndex(roll(0, 1));
+        days->setValue(roll(2, 10));
+        senate.total->setValue(56);
+        senate.yes->setValue(roll(22, 35));
+        sameParty->setCurrentIndex(roll(1, 2));
+    }, {presidentMode, days, senate.widget, sameParty}));
     governmentLayout->addRow(governmentButton);
     governmentLayout->addRow(governmentResult);
     layout->addWidget(governmentBox);

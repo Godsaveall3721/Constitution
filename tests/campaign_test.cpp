@@ -34,6 +34,19 @@ int main()
           "regional quota uses complete groups of 450000 citizens");
     check(total(federation.forecastFederalDelegation(1)) == 65 && total(federation.forecastFederalDelegation(7)) == 0,
           "member-state chamber sizes are respected");
+    StateVoteWeights generated;
+    generated.fill({60, 33, 7});
+    generated.back() = {60, 32, 7};
+    check(federation.electOtherHouses(&generated) == Result::Invalid && federation.otherHouseMonth == -1,
+          "an invalid state forecast does not register any delegations");
+    generated.back() = {61, 32, 7};
+    check(federation.electOtherHouses(&generated) == Result::Done
+          && federation.forecastFederalDelegation(1) == apportion(generated.front(), 65),
+          "registered state elections use the supplied forecasts");
+    Campaign legacyV4(chambers);
+    auto v4 = federation.encode();
+    v4[0] = '4';
+    check(legacyV4.decode(v4) && legacyV4.encode() == federation.encode(), "v4 save keeps seats and dates");
     check(federation.forecastFederalDelegation(0)[socialistParty] == 0, "Republic contributes no Socialist federal delegates");
     check(federation.election.house[socialistParty] == 0 && federation.senate()[socialistParty] == 0,
           "Republic two-chamber admission rule");
@@ -75,21 +88,28 @@ int main()
     check(game.nominatePremier(2, 3, 2) == Result::Invalid, "nominee belongs to a supporting party");
     check(game.nominatePremier(0, 7, 2) == Result::Invalid, "coalition needs promises");
     check(game.nominatePremier(0, all, 14) == Result::Invalid, "concession masks cannot refer to a retired party");
-    check(game.nominatePremier(0, 7, 6) == Result::Done, "joint meeting elects premier");
+    check(game.nominatePremier(3, 7, 6) == Result::Done, "joint meeting elects a named candidate");
     check(game.appointPremier(true) == Result::Done && game.appointPremier(true) == Result::Done, "two appointment refusals");
     check(game.appointPremier(true) == Result::Locked && game.appointPremier(false) == Result::Done, "parliament confirms premier");
-    check(game.premier == 0, "premier takes office");
-    check(game.noConfidence(1, all, true) == Result::Done && game.premier == 1, "constructive replacement by elected senators");
+    check(game.premier == 3, "premier takes office with their personal ID");
+    check(game.noConfidence(4, all, true) == Result::Done && game.premier == 4, "constructive replacement by elected senators");
     check(game.stateBill(BillKind::IdenticalText, all, 0, true) == BillStatus::SenateRejected, "absolute bicameral route");
     check(game.stateBill(BillKind::Ordinary, all, 0, false) == BillStatus::Reconsideration, "ordinary bill goes to reconsideration");
-    check(game.stateBill(BillKind::Ordinary, all, 0, true) == BillStatus::Passed, "ordinary bill can clear reconsideration");
     const auto mandate = game.mandate;
-    game.stateBill(BillKind::Ordinary, all, 0, true);
-    check(game.mandate == mandate, "the same class cannot repeatedly award a bonus");
+    check(game.stateBill(BillKind::Ordinary, all, 0, true) == BillStatus::Passed && game.mandate == mandate,
+          "ordinary bill can clear the senate objection and still needs presidential signature");
+    check(game.maintainsStateBill(BillKind::Ordinary, all, all)
+          && !game.maintainsStateBill(BillKind::Ordinary, all, 0)
+          && game.maintainsStateBill(BillKind::Budget, all, 0), "state presidential reconsideration uses applicable chambers");
+    game.recordStateBill(BillKind::Ordinary, true);
+    game.recordStateBill(BillKind::Ordinary, true);
+    check(game.mandate == mandate + 2, "a published bill credits its class once");
     check(game.advance() == Result::Done && game.advance() == Result::Done && game.month == 12, "advance to presidential election");
     check(game.advance() == Result::PendingEvent, "must resolve presidential vote");
-    const auto race = game.previewPresident(50, 0);
-    check(race.valid && race.winner >= 0 && game.electPresident(50, 0) == Result::Done, "assembly election");
+    const Parties slate{6, 7, 8};
+    const auto race = game.previewPresident(50, 0, slate);
+    check(race.valid && race.winner >= 0 && game.electPresident(50, 0, slate) == Result::Done
+          && game.president == slate[race.winner], "assembly election installs the named candidate");
     check(game.federalHouse == originalSnapshot, "presidential race does not alter congress composition");
     Campaign restored(chambers);
     check(restored.decode(game.encode()) && restored.encode() == game.encode(), "save and reload");
@@ -104,7 +124,7 @@ int main()
         previous << " 12 13 4 21";
     previous << " 24 28 6 38 20 16 12 8";
     Campaign migrated(chambers);
-    check(migrated.decode(previous.str()) && migrated.encode().front() == '4', "v2 party and quota migration");
+    check(migrated.decode(previous.str()) && migrated.encode().front() == '5', "v2 party and quota migration");
     check(migrated.month == 6 && migrated.player == 1 && migrated.president == 0 && migrated.premier == 1,
           "migration preserves timeline and maps officeholders");
     check(migrated.coalition == 3 && total(migrated.election.house) == newHouseSize
