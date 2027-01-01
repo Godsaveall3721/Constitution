@@ -25,7 +25,7 @@ public:
 
     CampaignViews(Save save, Navigate navigate, OpenSymbol openSymbol, const QStringList& memberNames,
                   sim::LegislatureConfig legislature, const QStringList& chamberReferences);
-    QWidget* make(GameScreen screen);
+    QWidget* make(GameScreen screen, const QString& population = {});
     void refresh();
     bool presidentHeadsGovernment() const { return game_.currentMode == sim::Mode::Direct; }
 
@@ -42,7 +42,7 @@ private:
     };
 
     void log(const QString& refs, const QString& event, const QString& detail);
-    QWidget* overview(bool federal);
+    QWidget* overview(bool federal, const QString& population);
     QWidget* elections(bool federal);
     QWidget* parliament(bool federal);
     QWidget* presidency(bool federal);

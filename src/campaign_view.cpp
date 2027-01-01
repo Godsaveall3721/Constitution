@@ -348,11 +348,11 @@ CampaignViews::CampaignViews(Save save, Navigate navigate, OpenSymbol openSymbol
     }
 }
 
-QWidget* CampaignViews::make(GameScreen screen)
+QWidget* CampaignViews::make(GameScreen screen, const QString& population)
 {
     switch (screen) {
-    case GameScreen::FederalHome: return overview(true);
-    case GameScreen::RepublicHome: return overview(false);
+    case GameScreen::FederalHome: return overview(true, population);
+    case GameScreen::RepublicHome: return overview(false, population);
     case GameScreen::FederalElection: return elections(true);
     case GameScreen::RepublicElection: return elections(false);
     case GameScreen::FederalParliament: return parliament(true);
@@ -380,7 +380,7 @@ void CampaignViews::refresh()
         update();
 }
 
-QWidget* CampaignViews::overview(bool federal)
+QWidget* CampaignViews::overview(bool federal, const QString& population)
 {
     const auto page = panel(federal ? QStringLiteral("联邦同盟") : QStringLiteral("理想国"),
         federal ? QStringLiteral("Federal Union  /  联邦首都罗马  /  9 个加盟州")
@@ -405,6 +405,7 @@ QWidget* CampaignViews::overview(bool federal)
         info->addWidget(description, row, 1);
         ++row;
     };
+    addInfo(QStringLiteral("配置人口"), population);
     if (federal) {
         addInfo(QStringLiteral("构成"), QStringLiteral("九加盟州 · 联邦罗马专区 · 二十九海外属地"));
         addInfo(QStringLiteral("行政"), QStringLiteral("联邦总统由理想国总统兼任。理事会主席由各州行政首长按人口顺序每年轮值。"));

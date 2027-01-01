@@ -47,6 +47,7 @@
 #include <QVBoxLayout>
 
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -148,11 +149,9 @@ QSpinBox* number(int min, int max)
     return result;
 }
 
-QString localNumber(const QString& text)
+QString populationText(qint64 population)
 {
-    bool ok = false;
-    const auto population = text.toLongLong(&ok);
-    return ok ? QLocale().toString(population) : displayValue(text);
+    return population < 0 ? QStringLiteral("未划定统计范围") : QLocale().toString(population);
 }
 
 using Save = std::function<void(const QString&, const QString&, const QString&)>;
@@ -267,6 +266,7 @@ struct DistrictData {
     QVector<DistrictMapArea> mapAreas;
     DistrictBasemap basemap;
     QMap<QString, DistrictHierarchyEntry> hierarchy;
+    QMap<QString, qint64> population;
     QMap<QString, DistrictBoundary> boundaries;
     QMap<QString, QStringList> profiles;
     bool valid = true;
@@ -283,6 +283,58 @@ DistrictMapArea::Kind mapKind(const QString& kind)
         {QStringLiteral("省区"), Kind::Subdistrict}, {QStringLiteral("公社"), Kind::Commune}
     };
     return kinds.value(kind, Kind::Reference);
+}
+
+bool readDistrictPopulations(const QMap<QString, DistrictHierarchyEntry>& hierarchy,
+                             QMap<QString, qint64>& population)
+{
+    QMap<QString, QStringList> children;
+    for (auto it = hierarchy.cbegin(); it != hierarchy.cend(); ++it)
+        children[it->parent].append(it.key());
+
+    QMap<QString, qint64> leaves;
+    for (const auto& row : readTable(federalData + "/population.csv", 2)) {
+        bool ok = false;
+        const qint64 count = row[1] == "-" ? -1 : row[1].toLongLong(&ok);
+        if ((!ok && row[1] != "-") || (ok && count < 0)
+            || !hierarchy.contains(row[0]) || children.contains(row[0]) || leaves.contains(row[0])) {
+            qWarning("Invalid population record for %s", qPrintable(row[0]));
+            return false;
+        }
+        leaves.insert(row[0], count);
+    }
+
+    QMap<QString, qint64> totals;
+    const std::function<bool(const QString&)> sum = [&](const QString& id) {
+        if (!children.contains(id)) {
+            if (!leaves.contains(id)) {
+                qWarning("Missing population record for %s", qPrintable(id));
+                return false;
+            }
+            totals.insert(id, leaves.value(id));
+            return true;
+        }
+
+        qint64 total = -1;
+        for (const auto& child : children.value(id)) {
+            if (!sum(child))
+                return false;
+            const auto count = totals.value(child);
+            if (count < 0)
+                continue;
+            total = qMax<qint64>(0, total);
+            if (count > std::numeric_limits<qint64>::max() - total)
+                return false;
+            total += count;
+        }
+        totals.insert(id, total);
+        return true;
+    };
+    if (!hierarchy.contains("Federal_Union") || !sum(QStringLiteral("Federal_Union"))
+        || totals.size() != hierarchy.size())
+        return false;
+    population = std::move(totals);
+    return true;
 }
 
 DistrictData readDistricts()
@@ -337,7 +389,8 @@ DistrictData readDistricts()
         if (it.key() != "Federal_Union" && !data.districts.contains(parent))
             data.valid = false;
     }
-    data.valid = readDistrictAtlas(data.basemap, data.boundaries, data.hierarchy) && data.valid;
+    const bool atlasValid = readDistrictAtlas(data.basemap, data.boundaries, data.hierarchy);
+    data.valid = atlasValid && readDistrictPopulations(data.hierarchy, data.population) && data.valid;
     for (auto it = data.hierarchy.cbegin(); it != data.hierarchy.cend(); ++it) {
         if (!data.districts.contains(it.key()) && it->kind != QStringLiteral("分组")) {
             data.districts.insert(it.key(), {it->name, it->kind,
@@ -401,7 +454,7 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
         const auto row = it.value();
         auto* item = new QTreeWidgetItem({data.hierarchy.value(it.key()).name, row[1]});
         item->setData(0, payloadRole, it.key());
-        item->setData(0, filterRole, row.join(' '));
+        item->setData(0, filterRole, row.mid(0, 4).join(' ') + ' ' + row[5]);
         nodes.insert(it.key(), item);
     }
     auto* unionNode = nodes.value("Federal_Union");
@@ -551,7 +604,7 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
 
     QObject::connect(tree, &QTreeWidget::currentItemChanged, detail,
         [districts = data.districts, cantons = data.cantons, references = data.profiles,
-         boundaries = data.boundaries, detail]
+         boundaries = data.boundaries, population = data.population, detail]
         (QTreeWidgetItem* item, QTreeWidgetItem*) {
             if (!item) {
                 detail->clear();
@@ -560,14 +613,15 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
             const auto id = item->data(0, payloadRole).toString();
             QString html = QStringLiteral("<h2>%1</h2>").arg(item->text(0).toHtmlEscaped());
             const auto row = districts.value(id);
+            const auto count = populationText(population.value(id, -1));
             if (row.isEmpty()) {
-                html += QStringLiteral("<p>辖区 %1</p>").arg(item->childCount());
+                html += QStringLiteral("<p>辖区 %1<br><b>配置人口</b> %2</p>").arg(item->childCount()).arg(count);
             } else {
                 html += QStringLiteral("<p><b>类别</b> %1<br><b>上级</b> %2<br><b>驻地</b> %3<br>"
                     "<b>配置人口</b> %4<br><b>区划 ID</b> %5<br><b>备注</b> %6</p>")
                     .arg(row[1].toHtmlEscaped(),
                          (item->parent() ? item->parent()->text(0) : row[5]).toHtmlEscaped(),
-                         displayValue(row[3]).toHtmlEscaped(), localNumber(row[4]).toHtmlEscaped(),
+                         displayValue(row[3]).toHtmlEscaped(), count,
                          id.toHtmlEscaped(), displayValue(row[2]).toHtmlEscaped());
                 static const QMap<QString, QString> profiles{
                     {QStringLiteral("大区"), QStringLiteral("理想国 V.ii–vi。大区议会为自由式名单制、四年任期；议会选出主席与委员会，内政部会议任免大区区长。")},
@@ -1616,9 +1670,10 @@ Desk::Desk()
     static_assert(sizeof(regionIds) / sizeof(*regionIds) == sim::regionCount);
     bool legislatureValid = true;
     for (int i = 0; i < sim::regionCount; ++i) {
-        bool ok = false;
-        legislature.population[i] = districts.districts.value(QString::fromLatin1(regionIds[i])).value(4).toInt(&ok);
-        legislatureValid = legislatureValid && ok && legislature.population[i] >= sim::citizensPerHouseSeat;
+        const auto count = districts.population.value(QString::fromLatin1(regionIds[i]), -1);
+        const bool valid = count >= sim::citizensPerHouseSeat && count <= std::numeric_limits<int>::max();
+        legislature.population[i] = valid ? static_cast<int>(count) : 0;
+        legislatureValid = legislatureValid && valid;
     }
     QMap<QString, QStringList> chamberRows;
     for (const auto& row : readTable(federalData + "/legislature_seats.csv", 3)) {
@@ -1664,14 +1719,16 @@ Desk::Desk()
         if (auto* item = gameRoutes->value(screen))
             navigation->setCurrentItem(item);
     }, openSymbol, memberNames, legislature, chamberReferences);
-    const auto addGame = [&](GameScreen screen, QTreeWidgetItem* parent, const QString& title, int banner) {
-        auto* item = title.isEmpty() ? bind(parent, campaign_->make(screen), banner)
-                                     : addPage(parent, title, campaign_->make(screen), banner);
+    const auto addGame = [&](GameScreen screen, QTreeWidgetItem* parent, const QString& title, int banner,
+                             const QString& population = {}) {
+        auto* page = campaign_->make(screen, population);
+        auto* item = title.isEmpty() ? bind(parent, page, banner) : addPage(parent, title, page, banner);
         gameRoutes->insert(screen, item);
         return item;
         return item;
     };
-    addGame(GameScreen::FederalHome, federal, {}, noStateBanner);
+    addGame(GameScreen::FederalHome, federal, {}, noStateBanner,
+        populationText(districts.population.value("Federal_Union", -1)));
     addGame(GameScreen::FederalElection, federal, federalElectionName, noStateBanner);
     addGame(GameScreen::FederalParliament, federal, QStringLiteral("联邦议会模拟"), noStateBanner);
     addGame(GameScreen::FederalPresident, federal, federalPresidentName, noStateBanner)
@@ -1680,7 +1737,8 @@ Desk::Desk()
     DistrictMap::Select selectDistrict;
     auto* districtRoute = addPage(federal, districtName, makeDistrictPage(districts, selectDistrict), noStateBanner);
     memberBranch->setData(0, payloadRole, districtRoute->data(0, payloadRole));
-    addGame(GameScreen::RepublicHome, republic, {}, republicBanner);
+    addGame(GameScreen::RepublicHome, republic, {}, republicBanner,
+        populationText(districts.population.value("The_Republic_State", -1)));
     addGame(GameScreen::RepublicElection, republic, republicElectionName, republicBanner);
     addGame(GameScreen::RepublicParliament, republic, QStringLiteral("州议会模拟"), republicBanner)
         ->setData(0, officeBannerRole, parliamentBanner);
@@ -1729,7 +1787,7 @@ Desk::Desk()
             ++infoRow;
         };
         addInfo(QStringLiteral("参考驻地"), seat);
-        addInfo(QStringLiteral("配置人口"), localNumber(row[4]));
+        addInfo(QStringLiteral("配置人口"), populationText(districts.population.value(state, -1)));
         if (!reference.value(2).isEmpty())
             addInfo(QStringLiteral("区划"), reference[2]);
         addInfo(QStringLiteral("联邦职权"), QStringLiteral("参与联邦总统选举和联邦国会改选，由相关部级官员参加联邦理事会。"));

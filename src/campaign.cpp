@@ -624,11 +624,12 @@ bool Campaign::decode(const std::string& input)
         continueStateChamber(copy.indirectSenate);
         continueStateChamber(copy.federalHouse);
     }
+    if (copy.houseMonth < 0)
+        copy.election = copy.forecastHouse();
+
     if (version < 4) {
-        const auto forecast = copy.forecastHouse();
-        if (copy.houseMonth < 0) {
-            copy.election = forecast;
-        } else {
+        if (copy.houseMonth >= 0) {
+            const auto forecast = copy.forecastHouse();
             copy.election.house = {};
             for (int i = 0; i < regionCount; ++i) {
                 auto& seats = copy.election.regionSeats[i];

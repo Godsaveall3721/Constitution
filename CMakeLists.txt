@@ -50,7 +50,8 @@ if(CONSTITUTION_BUILD_GUI)
     list(APPEND district_tables README.md "${federal_data}/nation.csv" "${republic_data}/nation.csv"
         data/procedures.json
         data/world_administrative_reference.svg
-        "${federal_data}/reference_points.csv" "${federal_data}/legislature_seats.csv" "assets/heraldry-guidelines.md")
+        "${federal_data}/reference_points.csv" "${federal_data}/population.csv"
+        "${federal_data}/legislature_seats.csv" "assets/heraldry-guidelines.md")
     list(APPEND district_tables ${reference_tables} ${symbol_assets})
     set(resources "<RCC><qresource prefix=\"/constitution\">\n")
     foreach(path IN LISTS district_tables)
