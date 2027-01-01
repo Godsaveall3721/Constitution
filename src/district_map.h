@@ -14,7 +14,7 @@
 class MapTileCache;
 
 struct DistrictMapArea {
-    enum class Kind { FederalGroup, Member, FederalDistrict, Territory, Region, Province, City, Reference };
+    enum class Kind { FederalGroup, Member, FederalDistrict, Territory, Region, Province, City, Subdistrict, Commune, Reference };
 
     QString id;
     QString name;
@@ -29,12 +29,15 @@ struct DistrictBoundary {
     QPainterPath outline;
     QColor fill;
     QString reference;
+    bool completeChildCoverage = false;
+    QVector<QPainterPath> sourcePieces;
 };
 
 struct DistrictBasemapPart {
     QVector<QPainterPath> land;
     QPainterPath subdivisions;
     QPainterPath borders;
+    bool recomposeBorders = false;
 };
 
 using DistrictBasemap = QMap<QString, DistrictBasemapPart>;
@@ -46,7 +49,7 @@ struct DistrictHierarchyEntry {
 
 class DistrictMap : public QWidget {
 public:
-    enum class Layer { Federal, Regions, Local, Reference };
+    enum class Layer { Federal, Regions, Local, Subdistricts, Communes, Reference };
     using Select = std::function<void(const QString&)>;
 
     DistrictMap(DistrictBasemap basemap, QMap<QString, DistrictBoundary> boundaries,
@@ -55,6 +58,7 @@ public:
     static Layer layerFor(DistrictMapArea::Kind kind);
     void setLayer(Layer layer);
     void setSelected(const QString& id);
+    void showChildren(const QString& id, Layer layer);
     void resetView();
     void fitSelected();
     void zoomIn();
@@ -73,6 +77,8 @@ private:
     QRectF viewBounds() const;
     MapTransform mapTransform() const;
     bool onLayer(const DistrictMapArea& area) const;
+    bool within(const QString& id, const QString& parent) const;
+    QString scopeFor(const QString& id) const;
     const DistrictMapArea* boundaryAt(const QPointF& pixel) const;
     void fitBounds(const QRectF& bounds);
     void zoomAt(double factor, const QPointF& pixel);
@@ -81,11 +87,12 @@ private:
     DistrictBasemap basemap_;
     QMap<QString, DistrictBoundary> boundaries_;
     QVector<DistrictMapArea> areas_;
+    QMap<QString, int> areaIndex_;
     Select select_;
     Layer layer_ = Layer::Federal;
     QString selected_;
     QString hovered_;
-    QString referenceParent_;
+    QString scope_;
     QPointF center_;
     double zoom_ = 1.0;
     QPoint press_;

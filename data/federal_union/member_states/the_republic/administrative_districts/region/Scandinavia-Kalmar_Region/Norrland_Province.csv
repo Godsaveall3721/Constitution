@@ -1,2 +1,5 @@
 # name,kind,label,seat_name,population,parent
 1号省区 (Norrland_1_Arrondissement),省区,编号样本；名称与边界待核,1号省区副省会,5000000,诺尔兰省 (Norrland_Province)
+北波的尼亚省区 (North_Bothnian_District),省区,规划增补；采用源图细级区界,吕勒奥,-,诺尔兰省 (Norrland_Province)
+耶姆特兰–翁厄曼兰省区 (Jamtland_Angermanland_District),省区,规划增补；采用源图细级区界,厄斯特松德,-,诺尔兰省 (Norrland_Province)
+耶斯特里克兰–海尔辛兰省区 (Gastrikland_Halsingland_District),省区,规划增补；采用源图细级区界,耶夫勒,-,诺尔兰省 (Norrland_Province)

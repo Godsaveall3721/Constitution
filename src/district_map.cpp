@@ -8,10 +8,12 @@
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSet>
 #include <QToolTip>
 #include <QTransform>
 #include <QWheelEvent>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -58,37 +60,73 @@ struct AtlasReader {
     DistrictBasemap* basemap;
     QMap<QString, DistrictBoundary>* districts;
     QMap<QString, DistrictHierarchyEntry>* hierarchy;
+    QMap<QString, QPainterPath> remainingCountryLand;
+    QMap<QString, QVector<QPainterPath>> republicLand;
+    QMap<QString, QSet<QString>> regionOwners;
 };
+
+QPainterPath unionLand(QVector<QPainterPath> pieces)
+{
+    std::sort(pieces.begin(), pieces.end(), [](const QPainterPath& a, const QPainterPath& b) {
+        return a.boundingRect().center().x() < b.boundingRect().center().x();
+    });
+    // Merge nearby pieces before larger territories. Adjacent SVG shapes can overlap.
+    while (pieces.size() > 1) {
+        qsizetype output = 0;
+        for (qsizetype i = 0; i + 1 < pieces.size(); i += 2)
+            pieces[output++] = pieces[i].united(pieces[i + 1]);
+        if (pieces.size() % 2 != 0)
+            pieces[output++] = pieces.last();
+        pieces.resize(output);
+    }
+    return pieces.isEmpty() ? QPainterPath{} : pieces.first();
+}
 
 int visitAtlas(const MapSvgNode* node, const MapSvgShape* shape, void* user)
 {
     auto& atlas = *static_cast<AtlasReader*>(user);
-    auto& part = (*atlas.basemap)[QString::fromUtf8(node->country ? node->country : node->id)];
+    const auto country = QString::fromUtf8(node->country ? node->country : node->id);
+    auto& part = (*atlas.basemap)[country];
+    part.recomposeBorders = part.recomposeBorders || node->recompose_country_border;
     if (node->layer == MAP_SVG_OUTLINE) {
-        addPath(part.borders, *shape, false);
+        if (!node->recompose_country_border)
+            addPath(part.borders, *shape, false);
         return 1;
     }
+
+    const auto areas = QString::fromUtf8(node->areas).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const auto republicIndex = areas.indexOf(QStringLiteral("The_Republic_State"));
     // Separate elements paint independently, including when two regions overlap.
     QPainterPath land;
     addPath(land, *shape, true);
-    if (node->layer == MAP_SVG_SUBDIVISION)
-        part.subdivisions.addPath(land);
-    part.land.append(std::move(land));
-
+    if (republicIndex < 0) {
+        if (node->layer == MAP_SVG_SUBDIVISION)
+            part.subdivisions.addPath(land);
+        if (node->recompose_country_border)
+            atlas.remainingCountryLand[country].addPath(land);
+    }
     const auto district = QString::fromUtf8(node->district);
-    if (node->areas) {
-        const auto areas = QString::fromUtf8(node->areas).split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        for (const auto& id : areas) {
-            if (id != district)
-                addBoundary((*atlas.districts)[id], *shape);
-        }
+    if (republicIndex >= 0 && republicIndex + 1 < areas.size())
+        atlas.regionOwners[areas[republicIndex + 1]].insert(district);
+    for (qsizetype i = 0; i < areas.size(); ++i) {
+        const auto& id = areas[i];
+        if (id == district)
+            continue;
+        if (republicIndex >= 0 && i >= republicIndex)
+            atlas.republicLand[id].append(land);
+        else
+            addBoundary((*atlas.districts)[id], *shape);
     }
     if (!district.isEmpty()) {
         auto& boundary = (*atlas.districts)[district];
         if (node->reference)
             boundary.reference = QString::fromUtf8(node->reference);
-        addBoundary(boundary, *shape);
+        if (republicIndex >= 0)
+            atlas.republicLand[district].append(land);
+        else
+            addBoundary(boundary, *shape);
     }
+    part.land.append(std::move(land));
     return 1;
 }
 
@@ -102,6 +140,12 @@ int visitDistrict(const char* id, const char* parent, const char* kind, void* us
     return 1;
 }
 
+bool isOverview(const DistrictMapArea& area)
+{
+    return area.kind == DistrictMapArea::Kind::Region || area.kind == DistrictMapArea::Kind::Province
+        || area.id == QStringLiteral("The_Republic_State");
+}
+
 QRgb fillColor(const DistrictMapArea& area, const DistrictBoundary& boundary)
 {
     using Kind = DistrictMapArea::Kind;
@@ -109,6 +153,19 @@ QRgb fillColor(const DistrictMapArea& area, const DistrictBoundary& boundary)
     case Kind::Member: return qRgba(73, 139, 185, 157);
     case Kind::FederalDistrict: return qRgba(216, 161, 71, 182);
     case Kind::Territory: return qRgba(69, 157, 134, 169);
+    case Kind::Province:
+    case Kind::City:
+    case Kind::Subdistrict:
+    case Kind::Commune: {
+        static constexpr QRgb colors[] = {
+            0xffbed1e1, 0xffe5d1ad, 0xffc6d9c0, 0xffd5c9e1,
+            0xffefcfba, 0xffc1dcd8, 0xffe4dcb7, 0xffbfcde2
+        };
+        if (boundary.fill.isValid())
+            return boundary.fill.rgba();
+        const auto index = qHash(area.id, 0) % (sizeof(colors) / sizeof(colors[0]));
+        return colors[index];
+    }
     default: return boundary.fill.isValid() ? boundary.fill.rgba() : qRgba(133, 158, 190, 128);
     }
 }
@@ -122,9 +179,32 @@ bool readDistrictAtlas(DistrictBasemap& basemap, QMap<QString, DistrictBoundary>
     if (!file.open(QIODevice::ReadOnly))
         return false;
     const auto contents = file.readAll();
-    AtlasReader reader{&basemap, &boundaries, &hierarchy};
+    AtlasReader reader{&basemap, &boundaries, &hierarchy, {}, {}, {}};
     if (!map_svg_read_document(contents.constData(), static_cast<size_t>(contents.size()), visitAtlas, visitDistrict, &reader))
         return false;
+    for (auto it = basemap.begin(); it != basemap.end(); ++it) {
+        if (it->recomposeBorders)
+            it->borders = reader.remainingCountryLand.value(it.key()).simplified();
+    }
+    for (auto it = reader.republicLand.begin(); it != reader.republicLand.end(); ++it) {
+        auto& boundary = boundaries[it.key()];
+        const auto kind = hierarchy.value(it.key()).kind;
+        if (kind == QStringLiteral("省") || kind == QStringLiteral("广域市")
+            || kind == QStringLiteral("省区") || kind == QStringLiteral("公社"))
+            boundary.sourcePieces = it.value();
+        boundary.outline = unionLand(std::move(it.value()));
+        if (boundary.reference.isEmpty() && (kind == QStringLiteral("省区") || kind == QStringLiteral("公社")))
+            boundary.reference = QStringLiteral("按源图细级行政区轮廓组合的设定范围。");
+    }
+    for (auto it = reader.regionOwners.cbegin(); it != reader.regionOwners.cend(); ++it) {
+        QSet<QString> children;
+        for (auto district = hierarchy.cbegin(); district != hierarchy.cend(); ++district) {
+            if (district->parent == it.key()
+                && (district->kind == QStringLiteral("省") || district->kind == QStringLiteral("广域市")))
+                children.insert(district.key());
+        }
+        boundaries[it.key()].completeChildCoverage = !children.isEmpty() && children == it.value();
+    }
     const QStringList regions{
         QStringLiteral("Italia-Hellas_Region"), QStringLiteral("Austria-Hungary-Danubia_Region"),
         QStringLiteral("Polonia-Lithuania_Region"), QStringLiteral("Rhine-Germania_Region"),
@@ -153,6 +233,8 @@ DistrictMap::DistrictMap(DistrictBasemap basemap, QMap<QString, DistrictBoundary
     setMinimumHeight(165);
     setCursor(Qt::OpenHandCursor);
     setMouseTracking(true);
+    for (int i = 0; i < areas_.size(); ++i)
+        areaIndex_.insert(areas_[i].id, i);
     resetView();
 }
 
@@ -165,6 +247,10 @@ DistrictMap::Layer DistrictMap::layerFor(DistrictMapArea::Kind kind)
         return Layer::Regions;
     if (kind == Kind::Province || kind == Kind::City)
         return Layer::Local;
+    if (kind == Kind::Subdistrict)
+        return Layer::Subdistricts;
+    if (kind == Kind::Commune)
+        return Layer::Communes;
     if (kind == Kind::Reference)
         return Layer::Reference;
     return Layer::Federal;
@@ -175,6 +261,7 @@ void DistrictMap::setLayer(Layer layer)
     if (layer_ == layer)
         return;
     layer_ = layer;
+    scope_ = scopeFor(selected_);
     tileSceneDirty_ = true;
     resetView();
 }
@@ -189,10 +276,12 @@ void DistrictMap::resetView()
 {
     zoom_ = 1.0;
     center_ = viewBounds().center();
-    tileSceneDirty_ = tileSceneDirty_ || !referenceParent_.isEmpty();
-    referenceParent_.clear();
     hovered_.clear();
-    update();
+    const auto scope = boundaries_.constFind(scope_);
+    if (scope != boundaries_.cend())
+        fitBounds(scope->outline.boundingRect());
+    else
+        update();
 }
 
 MapTransform DistrictMap::mapTransform() const
@@ -211,34 +300,70 @@ void DistrictMap::setSelected(const QString& id)
 {
     tileSceneDirty_ = tileSceneDirty_ || selected_ != id;
     selected_ = id;
-    const auto transform = mapTransform();
-    for (const auto& area : areas_) {
-        if (area.id != id || layerFor(area.kind) != layer_)
-            continue;
-        if (layer_ == Layer::Reference && referenceParent_ != area.parent) {
-            referenceParent_ = area.parent;
-            tileSceneDirty_ = true;
-            const auto parent = boundaries_.constFind(area.parent);
-            if (parent != boundaries_.cend())
-                fitBounds(parent->outline.boundingRect());
-            else
+    const auto selected = areaIndex_.constFind(id);
+    if (selected != areaIndex_.cend()) {
+        const auto& area = areas_[selected.value()];
+        if (layerFor(area.kind) == layer_) {
+            const auto scope = scopeFor(id);
+            if (scope_ != scope) {
+                scope_ = scope;
+                tileSceneDirty_ = true;
+                resetView();
+            } else if (area.kind == DistrictMapArea::Kind::FederalGroup
+                       || area.kind == DistrictMapArea::Kind::FederalDistrict) {
                 fitSelected();
-        } else if (area.kind == DistrictMapArea::Kind::FederalGroup
-                   || area.kind == DistrictMapArea::Kind::FederalDistrict) {
-            fitSelected();
-        } else if (!QRectF(rect()).adjusted(20, 20, -20, -20)
-                       .contains(pixelPoint(map_project(transform, coordinates(area.center))))) {
-            moveCenter(area.center);
+            } else if (!QRectF(rect()).adjusted(20, 20, -20, -20)
+                           .contains(pixelPoint(map_project(mapTransform(), coordinates(area.center))))) {
+                moveCenter(area.center);
+            }
         }
-        break;
     }
     update();
 }
 
+void DistrictMap::showChildren(const QString& id, Layer layer)
+{
+    layer_ = layer;
+    scope_ = id;
+    tileSceneDirty_ = true;
+    resetView();
+}
+
+QString DistrictMap::scopeFor(const QString& id) const
+{
+    using Kind = DistrictMapArea::Kind;
+    if (layer_ == Layer::Federal || layer_ == Layer::Regions)
+        return {};
+
+    for (auto it = areaIndex_.constFind(id); it != areaIndex_.cend();
+         it = areaIndex_.constFind(areas_[it.value()].parent)) {
+        const auto& area = areas_[it.value()];
+        if (layer_ == Layer::Reference)
+            return area.kind == Kind::Reference ? area.parent : area.id;
+        if (layer_ == Layer::Communes && area.kind == Kind::Subdistrict)
+            return area.id;
+        if ((layer_ == Layer::Subdistricts || layer_ == Layer::Communes)
+            && (area.kind == Kind::Province || area.kind == Kind::City))
+            return area.id;
+        if (area.kind == Kind::Region)
+            return area.id;
+    }
+    return {};
+}
+
+bool DistrictMap::within(const QString& id, const QString& parent) const
+{
+    for (auto it = areaIndex_.constFind(id); it != areaIndex_.cend();
+         it = areaIndex_.constFind(areas_[it.value()].parent)) {
+        if (areas_[it.value()].id == parent)
+            return true;
+    }
+    return false;
+}
+
 bool DistrictMap::onLayer(const DistrictMapArea& area) const
 {
-    return layerFor(area.kind) == layer_
-        && (layer_ != Layer::Reference || referenceParent_.isEmpty() || referenceParent_ == area.parent);
+    return layerFor(area.kind) == layer_ && (scope_.isEmpty() || within(area.id, scope_));
 }
 
 void DistrictMap::fitBounds(const QRectF& bounds)
@@ -273,36 +398,46 @@ const DistrictMapArea* DistrictMap::boundaryAt(const QPointF& pixel) const
     const auto transform = mapTransform();
     const auto location = map_unproject(transform, coordinates(pixel));
     const auto position = pixelPoint(location);
-    const DistrictMapArea* found = nullptr;
-    const DistrictMapArea* nearEdge = nullptr;
     using Kind = DistrictMapArea::Kind;
-    double smallest = 0;
     const double margin = 3 / transform.scale;
-    double closest = margin * margin;
-    for (const auto& area : areas_) {
-        if (!onLayer(area) || area.kind == Kind::FederalGroup)
-            continue;
-        const auto boundary = boundaries_.constFind(area.id);
-        if (boundary == boundaries_.cend())
-            continue;
-        const auto bounds = boundary->outline.boundingRect();
-        const double size = bounds.width() * bounds.height();
-        const auto count = static_cast<size_t>(boundary->rings.size());
-        if ((!found || size < smallest) && bounds.contains(position)
-            && map_area_contains(boundary->points.constData(), boundary->rings.constData(), count, location)) {
-            found = &area;
-            smallest = size;
-        }
-        if (!found && bounds.adjusted(-margin, -margin, margin, margin).contains(position)) {
-            const auto distance = map_atlas_edge_distance(boundary->points.constData(), boundary->rings.constData(),
-                                                          count, location, closest);
-            if (distance < closest) {
-                closest = distance;
-                nearEdge = &area;
+    const auto layerHit = [&](Layer layer, bool allowNearby) {
+        const DistrictMapArea* found = nullptr;
+        const DistrictMapArea* nearEdge = nullptr;
+        double smallest = 0;
+        double closest = margin * margin;
+        for (const auto& area : areas_) {
+            if (layerFor(area.kind) != layer || area.kind == Kind::FederalGroup
+                || (!scope_.isEmpty() && !within(area.id, scope_)))
+                continue;
+            const auto boundary = boundaries_.constFind(area.id);
+            if (boundary == boundaries_.cend())
+                continue;
+            const auto bounds = boundary->outline.boundingRect();
+            const double size = bounds.width() * bounds.height();
+            const auto count = static_cast<size_t>(boundary->rings.size());
+            if ((!found || size < smallest) && bounds.contains(position)
+                && map_area_contains(boundary->points.constData(), boundary->rings.constData(), count, location)) {
+                found = &area;
+                smallest = size;
+            }
+            if (allowNearby && !found && bounds.adjusted(-margin, -margin, margin, margin).contains(position)) {
+                const auto distance = map_atlas_edge_distance(boundary->points.constData(), boundary->rings.constData(),
+                                                              count, location, closest);
+                if (distance < closest) {
+                    closest = distance;
+                    nearEdge = &area;
+                }
             }
         }
+        return found ? found : nearEdge;
+    };
+    if (const auto* selected = layerHit(layer_, true))
+        return selected;
+    if (layer_ == Layer::Communes) {
+        if (const auto* parent = layerHit(Layer::Subdistricts, false))
+            return parent;
     }
-    return found ? found : nearEdge;
+    return layer_ == Layer::Subdistricts || layer_ == Layer::Communes ? layerHit(Layer::Local, false) : nullptr;
 }
 
 void DistrictMap::rebuildTileScene()
@@ -314,7 +449,24 @@ void DistrictMap::rebuildTileScene()
         scene.add(it->borders, MAP_ATLAS_COUNTRY_LINES, MAP_ATLAS_NORMAL);
         scene.add(it->subdivisions, MAP_ATLAS_ADMIN1_LINES, MAP_ATLAS_NORMAL);
     }
+    if (layer_ == Layer::Subdistricts || layer_ == Layer::Communes) {
+        for (const auto parentLayer : {Layer::Local, Layer::Subdistricts}) {
+            if (parentLayer >= layer_)
+                break;
+            for (const auto& area : areas_) {
+                if (layerFor(area.kind) != parentLayer || (!scope_.isEmpty() && !within(area.id, scope_)))
+                    continue;
+                const auto boundary = boundaries_.constFind(area.id);
+                if (boundary == boundaries_.cend())
+                    continue;
+                const auto tint = QColor::fromRgba(fillColor(area, *boundary)).lighter(113);
+                scene.add(boundary->outline, MAP_ATLAS_OVERVIEW, MAP_ATLAS_NORMAL, tint.rgba());
+                scene.add(boundary->outline, MAP_ATLAS_CHILD_LINES, MAP_ATLAS_NORMAL);
+            }
+        }
+    }
     active_ = nullptr;
+    QSet<QString> displayed;
     for (const auto& area : areas_) {
         if (!onLayer(area))
             continue;
@@ -322,14 +474,31 @@ void DistrictMap::rebuildTileScene()
         if (boundary == boundaries_.cend())
             continue;
         const bool selected = area.id == selected_;
-        const auto role = area.kind == DistrictMapArea::Kind::FederalGroup ? MAP_ATLAS_AGGREGATE : MAP_ATLAS_DISTRICT;
+        const auto role = area.kind == DistrictMapArea::Kind::FederalGroup ? MAP_ATLAS_AGGREGATE
+            : isOverview(area) ? MAP_ATLAS_OVERVIEW : MAP_ATLAS_DISTRICT;
         if (role == MAP_ATLAS_AGGREGATE && !selected)
             continue;
         scene.add(boundary->outline, role, selected ? MAP_ATLAS_SELECTED : MAP_ATLAS_NORMAL,
                   fillColor(area, *boundary), !boundary->reference.isEmpty());
+        if (layer_ == Layer::Local && area.kind == DistrictMapArea::Kind::Province)
+            scene.add(boundary->outline, MAP_ATLAS_PROVINCE_LINES, MAP_ATLAS_NORMAL);
         if (selected)
             active_ = &area;
+        displayed.insert(area.id);
     }
+    for (const auto& area : areas_) {
+        const auto childLayer = layerFor(area.kind);
+        if (childLayer == Layer::Federal || childLayer == Layer::Reference || !displayed.contains(area.parent)
+            || childLayer <= layer_)
+            continue;
+        const auto boundary = boundaries_.constFind(area.id);
+        if (boundary != boundaries_.cend())
+            scene.add(boundary->outline, MAP_ATLAS_CHILD_LINES, MAP_ATLAS_NORMAL, 0, !boundary->reference.isEmpty());
+    }
+
+    const auto republic = boundaries_.constFind(QStringLiteral("The_Republic_State"));
+    if (republic != boundaries_.cend())
+        scene.add(republic->outline, MAP_ATLAS_SOVEREIGN_LINES, MAP_ATLAS_NORMAL);
     tiles_->setScene(std::move(scene));
     tileSceneDirty_ = false;
 }
@@ -348,7 +517,11 @@ void DistrictMap::paintEvent(QPaintEvent*)
         const auto boundary = boundaries_.constFind(hovered_);
         if (boundary != boundaries_.cend()) {
             painter.setWorldTransform(QTransform(map.scale, 0, 0, map.scale, map.offset_x, map.offset_y));
-            paintAtlasPath(painter, boundary->outline, map_atlas_focus_style(MAP_ATLAS_HOVERED));
+            auto style = map_atlas_focus_style(MAP_ATLAS_HOVERED);
+            const auto area = areaIndex_.constFind(hovered_);
+            if (area != areaIndex_.cend() && isOverview(areas_[area.value()]))
+                style.stroke_width = 0;
+            paintAtlasPath(painter, boundary->outline, style);
             painter.resetTransform();
         }
     }

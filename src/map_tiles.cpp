@@ -16,6 +16,48 @@ constexpr int tileSize = 320;
 constexpr int padding = 4;
 constexpr QRgb sea = 0xffe1edf4u;
 
+void paintLandOutline(QPainter& painter, const QPainterPath& path, const QImage& tile, QRgb color)
+{
+    const auto ratio = tile.devicePixelRatio();
+    const auto toPixels = painter.worldTransform() * QTransform::fromScale(ratio, ratio);
+    const auto bounds = toPixels.mapRect(path.boundingRect()).adjusted(-3, -3, 3, 3)
+        .intersected(QRectF(tile.rect())).toAlignedRect();
+    if (bounds.isEmpty())
+        return;
+    QImage land(bounds.size(), QImage::Format_Alpha8);
+    QImage expanded(bounds.size(), QImage::Format_Alpha8);
+    QImage closed(bounds.size(), QImage::Format_Alpha8);
+    QImage outline(bounds.size(), QImage::Format_Alpha8);
+    QImage ink(bounds.size(), QImage::Format_ARGB32_Premultiplied);
+    if (land.isNull() || expanded.isNull() || closed.isNull() || outline.isNull() || ink.isNull())
+        return;
+    land.fill(0);
+    {
+        QPainter mask(&land);
+        mask.setRenderHint(QPainter::Antialiasing);
+        mask.setWorldTransform(toPixels * QTransform::fromTranslate(-bounds.x(), -bounds.y()));
+        mask.fillPath(path, Qt::white);
+    }
+    const auto width = static_cast<size_t>(land.width());
+    const auto height = static_cast<size_t>(land.height());
+    map_atlas_outline_mask(land.constBits(), expanded.bits(), closed.bits(), outline.bits(),
+                           width, height, static_cast<size_t>(land.bytesPerLine()));
+
+    for (int y = 0; y < ink.height(); ++y) {
+        auto* row = reinterpret_cast<QRgb*>(ink.scanLine(y));
+        const auto* opacity = outline.constScanLine(y);
+        for (int x = 0; x < ink.width(); ++x) {
+            const int alpha = qAlpha(color) * opacity[x] / 255;
+            row[x] = qPremultiply((color & 0x00ffffffu) | (static_cast<QRgb>(alpha) << 24));
+        }
+    }
+    ink.setDevicePixelRatio(ratio);
+    painter.save();
+    painter.resetTransform();
+    painter.drawImage(QPointF(bounds.x() / ratio, bounds.y() / ratio), ink);
+    painter.restore();
+}
+
 } // namespace
 
 void MapTileScene::add(const QPainterPath& path, MapAtlasRole role, MapAtlasFocus focus,
@@ -192,20 +234,25 @@ QImage MapTileCache::rasterize(const MapTileScene& scene, Tile tile, double scal
                              (y + width / pixelRatio) / scale};
     struct Context {
         QPainter& painter;
-        const QVector<QPainterPath>& paths;
+        const QImage& tile;
+        const MapTileScene& scene;
         const std::atomic_bool& obsolete;
-    } context{painter, scene.paths, obsolete};
+    } context{painter, image, scene, obsolete};
     map_atlas_render(scene.features.constData(), static_cast<size_t>(scene.features.size()), viewport,
         [](size_t index, MapAtlasStyle style, void* data) {
             const auto& context = *static_cast<Context*>(data);
             if (context.obsolete.load(std::memory_order_relaxed))
                 return;
-            auto path = context.paths.at(static_cast<int>(index));
+            auto path = context.scene.paths.at(static_cast<int>(index));
             // Detach so Qt's lazy raster path cache belongs to this worker.
             const auto fillRule = path.fillRule();
             path.setFillRule(fillRule == Qt::OddEvenFill ? Qt::WindingFill : Qt::OddEvenFill);
             path.setFillRule(fillRule);
-            paintAtlasPath(context.painter, path, style);
+            const auto role = context.scene.features.at(static_cast<int>(index)).role;
+            if (role == MAP_ATLAS_SOVEREIGN_LINES || role == MAP_ATLAS_PROVINCE_LINES)
+                paintLandOutline(context.painter, path, context.tile, style.stroke);
+            else
+                paintAtlasPath(context.painter, path, style);
         }, &context);
     painter.end();
     return image;

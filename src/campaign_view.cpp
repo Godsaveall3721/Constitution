@@ -24,14 +24,14 @@
 
 namespace {
 
-const QStringList parties{QStringLiteral("公民联盟"), QStringLiteral("秩序党"),
-                         QStringLiteral("绿社阵线"), QStringLiteral("地方协作党")};
+const QStringList parties{QStringLiteral("人民党"), QStringLiteral("复兴欧洲"), QStringLiteral("社会党")};
+const QStringList partyPositions{QStringLiteral("右派"), QStringLiteral("中间派"), QStringLiteral("左派")};
 const QStringList regions{QStringLiteral("高卢–法兰西"), QStringLiteral("莱茵–日耳曼"),
                           QStringLiteral("奥匈–多瑙河"), QStringLiteral("波兰–立陶宛"),
                           QStringLiteral("斯堪的纳维亚–卡尔马"), QStringLiteral("伊比利亚"),
                           QStringLiteral("亚平宁–希腊"), QStringLiteral("英格兰–凯尔特")};
-const QStringList leaders{QStringLiteral("伊莲娜·瓦雷"), QStringLiteral("卢卡·斯泰因"),
-                          QStringLiteral("玛雅·索伦"), QStringLiteral("安东·维斯瓦")};
+const QStringList leaders{QStringLiteral("卢卡·斯泰因"), QStringLiteral("伊莲娜·瓦雷"),
+                          QStringLiteral("玛雅·索伦")};
 
 QString memberTitle(int i) { return i < 0 ? QStringLiteral("待任命") : leaders.value(i) + " · " + parties.value(i); }
 QString styleMode(sim::Mode m) { return m == sim::Mode::Direct ? QStringLiteral("公民直选 · 实权半总统制") : QStringLiteral("总统选举大会 · 议会内阁制"); }
@@ -179,13 +179,17 @@ std::optional<PendingElection> pendingElection(const sim::Campaign& game)
 
 } // namespace
 
-CampaignViews::CampaignViews(Save save, Navigate navigate, OpenSymbol openSymbol, const QStringList& memberNames)
-    : save_(std::move(save)), navigate_(std::move(navigate)), openSymbol_(std::move(openSymbol)), members_(memberNames)
+CampaignViews::CampaignViews(Save save, Navigate navigate, OpenSymbol openSymbol, const QStringList& memberNames,
+                             sim::LegislatureConfig legislature, const QStringList& chamberReferences)
+    : game_(legislature), save_(std::move(save)), navigate_(std::move(navigate)), openSymbol_(std::move(openSymbol)),
+      members_(memberNames), chamberReferences_(chamberReferences)
 {
     QSettings settings;
-    const auto stored = settings.value("campaign/session-v2").toString();
-    if (!stored.isEmpty())
-        game_.decode(stored.toStdString());
+    for (const auto* key : {"campaign/session-v4", "campaign/session-v3", "campaign/session-v2"}) {
+        const auto stored = settings.value(key).toString();
+        if (!stored.isEmpty() && game_.decode(stored.toStdString()))
+            break;
+    }
 }
 
 QWidget* CampaignViews::make(GameScreen screen)
@@ -205,7 +209,7 @@ QWidget* CampaignViews::make(GameScreen screen)
 void CampaignViews::log(const QString& refs, const QString& event, const QString& detail)
 {
     QSettings settings;
-    settings.setValue("campaign/session-v2", QString::fromStdString(game_.encode()));
+    settings.setValue("campaign/session-v4", QString::fromStdString(game_.encode()));
     settings.sync();
     save_(refs, event, calendar(game_.month) + " · " + detail);
     refresh();
@@ -254,6 +258,13 @@ QWidget* CampaignViews::overview(bool federal)
         addInfo(QStringLiteral("行政"), QStringLiteral("总统六年一届，可连任一届。由本届国民授权方式决定行政首长及组阁模式。"));
         addInfo(QStringLiteral("立法与司法"), QStringLiteral("众议院与参议院组成州议会；宪法法院、最高法院与各级法院行使州司法权。"));
     }
+    QStringList system;
+    for (int p = 0; p < sim::partyCount; ++p) {
+        system.append(federal
+            ? QStringLiteral("%1（%2）%3%").arg(parties[p], partyPositions[p]).arg(sim::federalPartyBaseline[p])
+            : QStringLiteral("%1（%2）").arg(parties[p], partyPositions[p]));
+    }
+    addInfo(federal ? QStringLiteral("三党基础票源") : QStringLiteral("三党体系"), system.join(QStringLiteral(" · ")));
     auto* buttons = new QHBoxLayout;
     auto* election = new QPushButton(federal ? QStringLiteral("进入联邦国会改选") : QStringLiteral("开始竞选与投票"));
     auto* assembly = new QPushButton(federal ? QStringLiteral("进入联邦国会与理事会") : QStringLiteral("进入理想国议会"));
@@ -336,36 +347,68 @@ QWidget* CampaignViews::overview(bool federal)
 QWidget* CampaignViews::elections(bool federal)
 {
     const auto page = panel(federal ? QStringLiteral("联邦国会改选") : QStringLiteral("理想国选举模拟"),
-        federal ? QStringLiteral("国会议员由联邦改选后产生的州议员兼任。州议会提前改选后，联邦席次保留至本届结束。")
-                : QStringLiteral("分配竞选资源、选择直选附加案路线、查看区域席位，再推进至总统选举。"));
+        federal ? QStringLiteral("按联邦第 17–18 条，各州公民院改选后，新届议员兼任联邦议员。州提前改选时，本届联邦席位仍以登记名单为准。")
+                : QStringLiteral("各大区按配置公民人口除以 45 万计算众议员席位，余数舍去。参议院席位另计。"));
     auto* current = text({}, "result");
     auto* feedback = text({}, "result");
     page.layout->addWidget(current);
     if (federal) {
-        auto* votes = table({QStringLiteral("加盟州"), QStringLiteral("本届国会席位"), QStringLiteral("党团分布")}, members_.size());
+        const int totalRow = members_.size();
+        auto* votes = table({QStringLiteral("加盟州"), QStringLiteral("国会席位"), QStringLiteral("党团分布")}, totalRow + 1);
+        votes->setObjectName("federalDelegations");
         votes->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
         page.layout->addWidget(votes);
         auto* renew = new QPushButton(QStringLiteral("登记州议员并组成新一届联邦国会"));
         auto* go = new QPushButton(QStringLiteral("前往理想国众议院选举"));
-        page.layout->addWidget(renew);
+        auto* electOthers = new QPushButton(QStringLiteral("举行其余加盟州公民院改选"));
         page.layout->addWidget(go);
+        page.layout->addWidget(electOthers);
+        page.layout->addWidget(renew);
         page.layout->addWidget(feedback);
         QObject::connect(go, &QPushButton::clicked, page.scroll, [this] { navigate_(GameScreen::RepublicElection); });
+        QObject::connect(electOthers, &QPushButton::clicked, page.scroll, [=] {
+            const auto result = game_.electOtherHouses();
+            feedback->setText(message(result));
+            if (result == sim::Result::Done)
+                log("FU.17", QStringLiteral("加盟州公民院同步改选"), QStringLiteral("已产生其余加盟州的新届公民院。"));
+        });
         QObject::connect(renew, &QPushButton::clicked, page.scroll, [=] {
             const auto result = game_.renewCongress();
-            feedback->setText(message(result));
+            feedback->setText(result == sim::Result::PendingEvent
+                ? QStringLiteral("请先举行理想国众议院和其余加盟州公民院的本轮改选。") : message(result));
             if (result == sim::Result::Done)
                 log("FU.17–18", QStringLiteral("联邦国会换届"), QStringLiteral("已固定本届联邦席位。"));
         });
         updates_.push_back([=] {
-            current->setText(QStringLiteral("当前 %1  ·  下次改选 %2\n本剧本为理想国设 96 席，其余八州各设 3 席。席额是模拟参数。")
-                .arg(calendar(game_.month), calendar(game_.federalDue)));
-            for (int i = 0; i < members_.size(); ++i) {
-                const auto seats = game_.federalDelegation(i);
+            const bool forecast = game_.congressMonth < 0;
+            const bool due = game_.month >= game_.federalDue;
+            const bool coreReady = game_.houseMonth == game_.month;
+            const bool othersReady = game_.otherHouseMonth == game_.month;
+            electOthers->setEnabled(due && !othersReady);
+            renew->setEnabled(due && coreReady && othersReady);
+            current->setText(QStringLiteral("当前 %1  ·  联邦改选 %2\n%3%4")
+                .arg(calendar(game_.month), calendar(game_.federalDue),
+                     forecast ? QStringLiteral("下表为改选预测，待各州新届议员产生后登记。")
+                              : QStringLiteral("下表为本届联邦国会席位。"),
+                     due ? QStringLiteral("\n本轮就绪状态　理想国：%1　其余加盟州：%2")
+                               .arg(coreReady ? QStringLiteral("已改选") : QStringLiteral("待改选"),
+                                    othersReady ? QStringLiteral("已改选") : QStringLiteral("待改选")) : QString{}));
+            sim::Parties totalSeats{};
+            for (int i = 0; i < totalRow; ++i) {
+                const auto seats = forecast ? game_.forecastFederalDelegation(i) : game_.federalDelegation(i);
                 put(votes, i, 0, members_[i]);
                 put(votes, i, 1, QString::number(sim::total(seats)));
                 put(votes, i, 2, tally(seats));
+                for (int column = 0; column < votes->columnCount(); ++column)
+                    votes->item(i, column)->setToolTip(chamberReferences_.value(i));
+                for (int p = 0; p < sim::partyCount; ++p)
+                    totalSeats[p] += seats[p];
             }
+            put(votes, totalRow, 0, forecast ? QStringLiteral("全联邦预测") : QStringLiteral("全联邦合计"));
+            put(votes, totalRow, 1, QString::number(sim::total(totalSeats)));
+            put(votes, totalRow, 2, tally(totalSeats));
+            votes->setMinimumHeight(votes->horizontalHeader()->height()
+                                    + votes->verticalHeader()->length() + votes->frameWidth() * 2 + 8);
         });
     } else {
         page.layout->addWidget(symbolPreviews({Symbol::RepublicPresidentFlag, Symbol::RepublicPresidentEmblem}, openSymbol_));
@@ -374,7 +417,7 @@ QWidget* CampaignViews::elections(bool federal)
         auto* region = partyPicker(regions);
         auto* spend = new QPushButton(QStringLiteral("在该大区投入 1 竞选点"));
         auto* threshold = new QComboBox;
-        threshold->addItems({QStringLiteral("10% · VII.ii"), QStringLiteral("5% · III.xxvi")});
+        threshold->addItems({QStringLiteral("现行 10% · VII.ii"), QStringLiteral("对照 5% · III.xxvi")});
         auto* referendum = spin(100, game_.referendum);
         referendum->setSuffix("%");
         auto* house = new QPushButton(QStringLiteral("举行众议院选举"));
@@ -384,13 +427,16 @@ QWidget* CampaignViews::elections(bool federal)
         form->addRow(QStringLiteral("竞选党派"), party);
         form->addRow(QStringLiteral("动员大区"), region);
         form->addRow(spend);
-        form->addRow(QStringLiteral("政党门槛（剧本选择）"), threshold);
+        form->addRow(QStringLiteral("预测采用的门槛"), threshold);
         form->addRow(QStringLiteral("附加案赞成（仅定期选举）"), referendum);
         form->addRow(house);
         form->addRow(next);
         form->addRow(forecast);
         page.layout->addWidget(feedback);
-        auto* results = table({QStringLiteral("大区"), parties[0], parties[1], parties[2], parties[3]}, sim::regionCount);
+        QStringList headers{QStringLiteral("大区")};
+        headers.append(parties);
+        auto* results = table(headers, sim::regionCount);
+        results->setObjectName("republicPartySeats");
         page.layout->addWidget(results);
         QObject::connect(next, &QPushButton::clicked, page.scroll, [this] { navigate_(GameScreen::Cabinet); });
         QObject::connect(spend, &QPushButton::clicked, page.scroll, [=] {
@@ -402,7 +448,7 @@ QWidget* CampaignViews::elections(bool federal)
         });
         QObject::connect(house, &QPushButton::clicked, page.scroll, [=] {
             game_.player = party->currentIndex();
-            const auto result = game_.electHouse(referendum->value(), threshold->currentIndex() == 0 ? 10 : 5);
+            const auto result = game_.electHouse(referendum->value(), sim::republicAdmissionPercent);
             feedback->setText(message(result));
             if (result == sim::Result::Done)
                 log("FU.17–18 / TR.II.ii / TR.III.vii", QStringLiteral("理想国众议院换届"), tally(game_.election.house));
@@ -462,7 +508,7 @@ QWidget* CampaignViews::elections(bool federal)
             party->setEnabled(game_.points == 8);
             referendum->setEnabled(game_.month >= game_.houseDue);
             const auto prediction = forecast->isChecked()
-                ? game_.forecastHouse(threshold->currentIndex() == 0 ? 10 : 5) : game_.election;
+                ? game_.forecastHouse(threshold->currentIndex() == 0 ? sim::republicAdmissionPercent : 5) : game_.election;
             if (forecast->isChecked())
                 current->setText(current->text() + QStringLiteral("\n按当前动员预测：") + tally(prediction.house));
             for (int i = 0; i < sim::regionCount; ++i) {
@@ -480,7 +526,7 @@ QWidget* CampaignViews::elections(bool federal)
             game_.player = index;
             refreshElection();
         });
-        page.layout->addWidget(text(QStringLiteral("席额、党派、候选人、票源和移票行为均为剧本数据。直选的外州临时票与大会的最低三票规则保留在模型内。"), "muted"));
+        page.layout->addWidget(text(QStringLiteral("理想国正式改选按宪法修正案 VII.ii 的 10% 门槛执行。预测可对照 III.xxvi 的 5%。三党均可竞选；默认票源下，社会党未达到进入两院的门槛。"), "muted"));
     }
     page.layout->addStretch();
     return page.scroll;
@@ -644,8 +690,8 @@ QWidget* CampaignViews::cabinet()
     auto* formation = new QFormLayout(group(page.layout, QStringLiteral("总理选举与任命")));
     auto* candidate = partyPicker(leaders);
     const Bloc coalition(3);
-    const QStringList agendas{QStringLiteral("公民联盟 · 扩大公共服务"), QStringLiteral("秩序党 · 收紧支出"),
-                              QStringLiteral("绿社阵线 · 绿色产业投资"), QStringLiteral("地方协作党 · 增加地方分成")};
+    const QStringList agendas{QStringLiteral("人民党 · 控制公共支出"), QStringLiteral("复兴欧洲 · 改善公共服务"),
+                              QStringLiteral("社会党 · 扩大社会保障")};
     Bloc concessions(2);
     for (int i = 0; i < sim::partyCount; ++i)
         concessions.options[i]->setText(agendas[i]);
@@ -694,7 +740,7 @@ QWidget* CampaignViews::cabinet()
     QObject::connect(nominate, &QPushButton::clicked, page.scroll, [=] {
         const auto pledged = concessions.mask();
         const auto partners = coalition.mask() & ~(1 << candidate->currentIndex());
-        if ((pledged & partners) != partners || sim::support({1, 1, 1, 1}, pledged) > 2) {
+        if ((pledged & partners) != partners || sim::support({1, 1, 1}, pledged) > 2) {
             feedback->setText(QStringLiteral("请确认每个联盟伙伴的政策承诺，最多签两项。"));
             return;
         }
@@ -733,7 +779,7 @@ QWidget* CampaignViews::cabinet()
             log("TR.III.xiv / TR.III.lii", QStringLiteral("不信任案通过"), QStringLiteral("现任总理：") + memberTitle(game_.premier));
     });
     QObject::connect(early, &QPushButton::clicked, page.scroll, [=] {
-        const auto result = exceptional->isChecked() ? game_.earlyElection(waiting->value(), 10) : sim::Result::Invalid;
+        const auto result = exceptional->isChecked() ? game_.earlyElection(waiting->value(), sim::republicAdmissionPercent) : sim::Result::Invalid;
         endFeedback->setText(message(result));
         if (result == sim::Result::Done)
             log("FU.18 / TR.III.xxiv / TR.III.lii", QStringLiteral("众议院提前改选"),

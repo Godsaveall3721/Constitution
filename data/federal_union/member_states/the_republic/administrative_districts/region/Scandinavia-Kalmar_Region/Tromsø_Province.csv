@@ -1,2 +1,4 @@
 # name,kind,label,seat_name,population,parent
 1号省区 (Tromsø_1_Arrondissement),省区,编号样本；名称与边界待核,1号省区副省会,3800000,特罗姆瑟省 (Tromsø_Province)
+特罗姆斯峡湾省区 (Troms_Fjord_District),省区,规划增补；采用源图细级区界,特罗姆瑟,-,特罗姆瑟省 (Tromsø_Province)
+芬马克省区 (Finnmark_District),省区,规划增补；采用源图细级区界,瓦德瑟,-,特罗姆瑟省 (Tromsø_Province)

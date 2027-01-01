@@ -17,7 +17,8 @@ public:
     using Save = std::function<void(const QString&, const QString&, const QString&)>;
     using Navigate = std::function<void(GameScreen)>;
 
-    CampaignViews(Save save, Navigate navigate, OpenSymbol openSymbol, const QStringList& memberNames);
+    CampaignViews(Save save, Navigate navigate, OpenSymbol openSymbol, const QStringList& memberNames,
+                  sim::LegislatureConfig legislature, const QStringList& chamberReferences);
     QWidget* make(GameScreen screen);
     void refresh();
 
@@ -33,5 +34,6 @@ private:
     Navigate navigate_;
     OpenSymbol openSymbol_;
     QStringList members_;
+    QStringList chamberReferences_;
     std::vector<std::function<void()>> updates_;
 };

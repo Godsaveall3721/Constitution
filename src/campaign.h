@@ -5,10 +5,21 @@
 
 namespace sim {
 
-constexpr int partyCount = 4;
+constexpr int partyCount = 3;
 constexpr int regionCount = 8;
+constexpr int otherStateCount = 8;
 using Parties = std::array<int, partyCount>;
 using Regions = std::array<int, regionCount>;
+using OtherStates = std::array<int, otherStateCount>;
+inline constexpr Parties federalPartyBaseline{62, 30, 8};
+inline constexpr int socialistParty = 2;
+inline constexpr int republicAdmissionPercent = 10;
+inline constexpr int citizensPerHouseSeat = 450000;
+
+struct LegislatureConfig {
+    Regions population{};
+    OtherStates otherHouseSeats{};
+};
 
 enum class Scenario { Direct, Coexistence, Assembly };
 enum class Mode { Direct, Assembly };
@@ -41,7 +52,7 @@ Parties apportion(const Parties& weights, int seats);
 
 class Campaign {
 public:
-    explicit Campaign(Scenario scenario = Scenario::Assembly);
+    explicit Campaign(LegislatureConfig config, Scenario scenario = Scenario::Assembly);
     void reset(Scenario scenario);
 
     int month = 0;
@@ -50,6 +61,7 @@ public:
     int presidentDue = 12;
     int houseMonth = -1;
     int congressMonth = -1;
+    int otherHouseMonth = -1;
     int points = 8;
     int player = 0;
     int president = 0;
@@ -70,12 +82,14 @@ public:
     SenateChoice senateChoice = SenateChoice::Pending;
     Election election;
     Parties federalHouse{};
-    Parties indirectSenate{20, 16, 12, 8};
+    Parties indirectSenate{};
 
     Result advance();
     Result campaignIn(int region);
     Election forecastHouse(int thresholdPercent) const;
+    int districtHouseSeats(int region) const;
     Result electHouse(int referendumYes, int thresholdPercent);
+    Result electOtherHouses();
     Result renewCongress();
     PresidentialRace previewPresident(int transferToLeader, int federalLean) const;
     Result electPresident(int transferToLeader, int federalLean);
@@ -88,12 +102,16 @@ public:
     void recordFederalBill(bool passed);
     Parties senate() const;
     Parties federalDelegation(int state) const;
+    Parties forecastFederalDelegation(int state) const;
     std::string encode() const;
     bool decode(const std::string& input);
 
 private:
     Election makeElection(int thresholdPercent) const;
     void seatHouse(Election elected, bool refreshSenate);
+    LegislatureConfig legislature_;
+    std::array<Parties, otherStateCount> electedOtherHouses_{};
+    std::array<Parties, otherStateCount> federalOtherHouses_{};
     Regions regionalEffort_{};
     int enactedKinds_ = 0;
     bool federalCredit_ = false;

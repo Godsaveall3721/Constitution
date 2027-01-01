@@ -59,3 +59,22 @@ int map_area_contains(const MapPoint *points, const MapRing *rings, size_t count
         inside ^= map_ring_contains(points + rings[i].first, rings[i].count, point);
     return inside;
 }
+
+MapPoint map_reference_project(double longitude, double latitude)
+{
+    static const double x[] = {
+        1, .9986, .9954, .9900, .9822, .9730, .9600, .9427, .9216, .8962,
+        .8679, .8350, .7986, .7597, .7186, .6732, .6213, .5722, .5322
+    };
+    static const double y[] = {
+        0, .0620, .1240, .1860, .2480, .3100, .3720, .4340, .4958, .5571,
+        .6176, .6769, .7346, .7903, .8435, .8936, .9394, .9761, 1
+    };
+    const double absolute_latitude = latitude < 0 ? -latitude : latitude;
+    if (!(absolute_latitude <= 90))
+        return (MapPoint){0, 0};
+    const size_t band = absolute_latitude < 85 ? (size_t)(absolute_latitude / 5) : 17;
+    const double fraction = absolute_latitude / 5 - (double)band;
+    return (MapPoint){(longitude - 10) * (x[band] + fraction * (x[band + 1] - x[band])),
+                      (latitude < 0 ? 91.3 : -91.3) * (y[band] + fraction * (y[band + 1] - y[band]))};
+}

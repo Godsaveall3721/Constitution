@@ -31,6 +31,7 @@ typedef struct MapSvgNode {
     const char *district;
     const char *reference;
     MapSvgLayer layer;
+    int recompose_country_border;
 } MapSvgNode;
 
 typedef int (*MapSvgPathVisitor)(const MapSvgNode *node, const MapSvgShape *shape, void *user);

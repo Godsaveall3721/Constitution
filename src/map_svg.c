@@ -468,6 +468,11 @@ static void start_element(void *user, const char *name, const char **attrs)
         : parent && !areas ? parent->node.district : NULL;
     frame->node.reference = copy_attribute(reference, &storage);
     frame->node.layer = MAP_SVG_LAND;
+    const char *border = attribute(attrs, "data-map-border", NULL);
+    const int inherits_country = parent && (!country
+        || (parent->node.country && !strcmp(country, parent->node.country)));
+    frame->node.recompose_country_border = border ? !strcmp(border, "recompose")
+        : inherits_country && parent->node.recompose_country_border;
     frame->legal_district = legal_district;
     if (legal_district) {
         const char *parent_id = parent && parent->legal_district ? parent->node.id : "";

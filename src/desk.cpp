@@ -1,8 +1,10 @@
 #include "desk.h"
 #include "campaign_view.h"
 #include "district_map.h"
+#include "district_partition.h"
 #include "rules.h"
 #include "symbols.h"
+#include <cmath>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -271,7 +273,8 @@ DistrictMapArea::Kind mapKind(const QString& kind)
         {QStringLiteral("联邦"), Kind::FederalGroup},
         {QStringLiteral("加盟州"), Kind::Member}, {QStringLiteral("联邦直辖区"), Kind::FederalDistrict},
         {QStringLiteral("联邦海外属地"), Kind::Territory}, {QStringLiteral("大区"), Kind::Region},
-        {QStringLiteral("省"), Kind::Province}, {QStringLiteral("广域市"), Kind::City}
+        {QStringLiteral("省"), Kind::Province}, {QStringLiteral("广域市"), Kind::City},
+        {QStringLiteral("省区"), Kind::Subdistrict}, {QStringLiteral("公社"), Kind::Commune}
     };
     return kinds.value(kind, Kind::Reference);
 }
@@ -329,6 +332,19 @@ DistrictData readDistricts()
             data.valid = false;
     }
     data.valid = readDistrictAtlas(data.basemap, data.boundaries, data.hierarchy) && data.valid;
+    QMap<QString, QPointF> districtPositions;
+    for (const auto& row : readTable("data/district_map_points.csv", 3)) {
+        bool longitudeOk = false;
+        bool latitudeOk = false;
+        const double longitude = row[1].toDouble(&longitudeOk);
+        const double latitude = row[2].toDouble(&latitudeOk);
+        if (longitudeOk && latitudeOk && std::abs(longitude) <= 180 && std::abs(latitude) <= 90) {
+            const auto point = map_reference_project(longitude, latitude);
+            districtPositions.insert(row[0], QPointF(point.x, point.y));
+        }
+    }
+    data.valid = completeRepublicMap(data.boundaries, data.hierarchy, districtPositions) && data.valid;
+
     const auto addArea = [&](const QString& id, const QString& name, DistrictMapArea::Kind kind, const QString& parent) {
         const auto boundary = data.boundaries.constFind(id);
         if (boundary != data.boundaries.cend() && !boundary->outline.isEmpty())
@@ -449,14 +465,16 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     auto* layer = new QComboBox;
     layer->setAccessibleName(QStringLiteral("地图范围"));
     layer->addItems({QStringLiteral("联邦与海外属地"), QStringLiteral("理想国大区"), QStringLiteral("省与广域市"),
-                     QStringLiteral("下辖及参考区划")});
+                     QStringLiteral("省区"), QStringLiteral("公社"), QStringLiteral("现实参考区划")});
     auto* zoomOut = new QPushButton(QStringLiteral("−"));
     zoomOut->setAccessibleName(QStringLiteral("缩小地图"));
     auto* zoomIn = new QPushButton(QStringLiteral("+"));
     zoomIn->setAccessibleName(QStringLiteral("放大地图"));
     auto* reset = new QPushButton(QStringLiteral("重置视图"));
     auto* fit = new QPushButton(QStringLiteral("定位选区"));
+    auto* drill = new QPushButton(QStringLiteral("下级地图"));
     mapControls->addWidget(layer, 1);
+    mapControls->addWidget(drill);
     mapControls->addWidget(zoomOut);
     mapControls->addWidget(zoomIn);
     mapControls->addWidget(fit);
@@ -468,10 +486,12 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     const QStringList legends{
         QStringLiteral("Wikimedia 世界区划 · 蓝：加盟州 · 青：海外属地"),
         QStringLiteral("八色区域：理想国大区"),
-        QStringLiteral("已配对的省与广域市"),
-        QStringLiteral("已配对的下辖区划")
+        QStringLiteral("理想国二级区划 · 深色：广域市 · 实线：省界"),
+        QStringLiteral("理想国省区 · 浅色为上级省市范围"),
+        QStringLiteral("理想国公社 · 浅色为上级区划范围"),
+        QStringLiteral("现实行政区划参考")
     };
-    const auto boundaryHelp = QStringLiteral(" · 紫色虚线：参考范围 · 金色虚线：当前选区");
+    const auto boundaryHelp = QStringLiteral(" · 细线：下级区划 · 紫色虚线：参考范围 · 金色高亮：当前选区");
     auto* legend = label(legends[0] + boundaryHelp, "muted");
     mapLayout->addWidget(legend);
     right->addWidget(mapPane);
@@ -492,6 +512,32 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     QMap<QString, DistrictMap::Layer> mapLayers;
     for (const auto& area : data.mapAreas)
         mapLayers.insert(area.id, DistrictMap::layerFor(area.kind));
+    const auto childLayer = [mapLayers](QTreeWidgetItem* item) {
+        if (!item)
+            return -1;
+        const auto current = mapLayers.constFind(item->data(0, payloadRole).toString());
+        int next = static_cast<int>(DistrictMap::Layer::Reference) + 1;
+        for (int i = 0; i < item->childCount(); ++i) {
+            const auto candidate = mapLayers.constFind(item->child(i)->data(0, payloadRole).toString());
+            if (candidate != mapLayers.cend() && (current == mapLayers.cend() || *candidate != *current))
+                next = qMin(next, static_cast<int>(*candidate));
+        }
+        return next <= static_cast<int>(DistrictMap::Layer::Reference) ? next : -1;
+    };
+    drill->setEnabled(false);
+    QObject::connect(tree, &QTreeWidget::currentItemChanged, drill,
+        [drill, childLayer](QTreeWidgetItem* item, QTreeWidgetItem*) {
+            drill->setEnabled(childLayer(item) >= 0);
+        });
+    QObject::connect(drill, &QPushButton::clicked, map, [map, tree, layer, childLayer] {
+        auto* item = tree->currentItem();
+        const int target = childLayer(item);
+        if (target < 0)
+            return;
+        item->setExpanded(true);
+        layer->setCurrentIndex(target);
+        map->showChildren(item->data(0, payloadRole).toString(), static_cast<DistrictMap::Layer>(target));
+    });
     QObject::connect(tree, &QTreeWidget::currentItemChanged, map,
         [map, layer, mapLayers](QTreeWidgetItem* item, QTreeWidgetItem*) {
             for (auto* candidate = item; candidate; candidate = candidate->parent()) {
@@ -557,12 +603,15 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
                 html += QStringLiteral("<p><a href=\"district:Roma_Metropolitan_City\">查看罗马市政区参考</a></p>");
             const auto boundary = boundaries.constFind(id);
             if (boundary != boundaries.cend()) {
-                const auto note = boundary->reference.isEmpty() ? QStringLiteral("对照 Wikimedia 源图中的对应区划。")
-                    : boundary->reference;
+                auto note = boundary->reference;
+                if (boundary->completeChildCoverage)
+                    note = QStringLiteral("底图陆地均已划入下辖省市。各省市的历史地理依据见下级区划详情。");
+                else if (note.isEmpty())
+                    note = QStringLiteral("对照 Wikimedia 源图中的对应区划。");
                 html += QStringLiteral("<p><b>地图范围</b> %1</p>").arg(note.toHtmlEscaped());
             }
             else if (!row.isEmpty() || id == federalDistrictsMap)
-                html += QStringLiteral("<p><b>地图范围</b> 源图暂无对应的边界。</p>");
+                html += QStringLiteral("<p><b>地图范围</b> 暂无可核对的独立边界，地图显示上级范围。</p>");
             QStringList children;
             for (int index = 0; index < item->childCount(); ++index) {
                 const auto* child = item->child(index);
@@ -1325,8 +1374,12 @@ bool validateData(const DistrictData& data, const QVector<Clause>& clauses,
                   const QMap<QString, QStringList>& references, const QJsonArray& procedures)
 {
     QMap<QString, int> totals;
-    for (const auto& row : data.districts)
+    int originalProvinces = 0;
+    for (const auto& row : data.districts) {
         ++totals[row[1]];
+        if (row[1] == QStringLiteral("省") && !row[2].startsWith(QStringLiteral("规划增补")))
+            ++originalProvinces;
+    }
     QSet<QString> ids;
     for (const auto& clause : clauses)
         ids.insert(clause.id);
@@ -1340,7 +1393,7 @@ bool validateData(const DistrictData& data, const QVector<Clause>& clauses,
     return data.valid && routesValid && clauses.size() == 207 && procedures.size() >= 30
         && totals.value(QStringLiteral("加盟州")) == 9 && totals.value(QStringLiteral("联邦直辖区")) == 1
         && totals.value(QStringLiteral("联邦海外属地")) == 29 && totals.value(QStringLiteral("大区")) == 8
-        && totals.value(QStringLiteral("省")) == 86 && totals.value(QStringLiteral("广域市")) == 42;
+        && originalProvinces == 86 && totals.value(QStringLiteral("广域市")) == 42;
 }
 
 } // namespace
@@ -1391,6 +1444,8 @@ Desk::Desk()
     const QString billName = QStringLiteral("正式法案流程");
     const QString districtName = QStringLiteral("行政区划地图");
     const QString electionName = QStringLiteral("选举计票工具");
+    const QString federalElectionName = QStringLiteral("联邦改选");
+    const QString republicElectionName = QStringLiteral("州选举模拟");
     const QString federalFlagName = QStringLiteral("联邦同盟旗");
     const QString republicFlagName = QStringLiteral("理想国州旗");
     for (const auto& procedure : procedures) {
@@ -1407,6 +1462,10 @@ Desk::Desk()
             references[clause.id].append(districtName);
         if (QStringList{"FU.9", "TR.II.i", "TR.II.ii", "TR.III.xxvi", "TR.III.lii", "TR.VII.ii", "TR.NOTE"}.contains(clause.id))
             references[clause.id].append(electionName);
+        if (clause.id == "FU.17" || clause.id == "FU.18")
+            references[clause.id].append(federalElectionName);
+        if (clause.id == "TR.VII.i")
+            references[clause.id].append(republicElectionName);
         if (clause.id == "FU.40")
             references[clause.id].append(federalFlagName);
         if (clause.id == "TR.I.iv")
@@ -1434,11 +1493,39 @@ Desk::Desk()
     auto gameRoutes = std::make_shared<QMap<GameScreen, QTreeWidgetItem*>>();
     QStringList memberNames{QStringLiteral("理想国")};
     const auto members = readTable(federalData + "/administrative_districts/member_states.csv", 6);
+    sim::LegislatureConfig legislature;
+    const char* regionIds[] = {
+        "Gaul-France_Region", "Rhine-Germania_Region", "Austria-Hungary-Danubia_Region", "Polonia-Lithuania_Region",
+        "Scandinavia-Kalmar_Region", "Iberian_Region", "Italia-Hellas_Region", "England-Celtic-Realm_Region"
+    };
+    static_assert(sizeof(regionIds) / sizeof(*regionIds) == sim::regionCount);
+    bool legislatureValid = true;
+    for (int i = 0; i < sim::regionCount; ++i) {
+        bool ok = false;
+        legislature.population[i] = districts.districts.value(QString::fromLatin1(regionIds[i])).value(4).toInt(&ok);
+        legislatureValid = legislatureValid && ok && legislature.population[i] >= sim::citizensPerHouseSeat;
+    }
+    QMap<QString, QStringList> chamberRows;
+    for (const auto& row : readTable(federalData + "/legislature_seats.csv", 3)) {
+        legislatureValid = legislatureValid && !chamberRows.contains(row[0]);
+        chamberRows.insert(row[0], row);
+    }
+    QStringList chamberReferences{QStringLiteral("理想国宪法 VII.i：各大区公民人口每 45 万人一席，余数舍去。")};
     for (const auto& row : members) {
         const auto name = displayName(row[0]);
-        if (!memberNames.contains(name))
-            memberNames.append(name);
+        if (memberNames.contains(name))
+            continue;
+        const auto index = memberNames.size() - 1;
+        memberNames.append(name);
+        const auto chamber = chamberRows.take(stableId(row[0]));
+        bool ok = false;
+        const int seats = chamber.value(1).toInt(&ok);
+        legislatureValid = legislatureValid && ok && seats >= 0 && index < sim::otherStateCount;
+        if (index < sim::otherStateCount)
+            legislature.otherHouseSeats[index] = qMax(0, seats);
+        chamberReferences.append(chamber.value(2));
     }
+    legislatureValid = legislatureValid && chamberRows.isEmpty();
     const auto bind = [decks](QTreeWidgetItem* item, QWidget* widget, bool state) {
         item->setData(0, payloadRole, decks->addWidget(widget));
         item->setData(0, filterRole, state);
@@ -1460,7 +1547,7 @@ Desk::Desk()
     campaign_ = std::make_unique<CampaignViews>(save, [navigation, gameRoutes](GameScreen screen) {
         if (auto* item = gameRoutes->value(screen))
             navigation->setCurrentItem(item);
-    }, openSymbol, memberNames);
+    }, openSymbol, memberNames, legislature, chamberReferences);
     const auto addGame = [&](GameScreen screen, QTreeWidgetItem* parent, const QString& title, bool state) {
         auto* item = title.isEmpty() ? bind(parent, campaign_->make(screen), state)
                                      : addPage(parent, title, campaign_->make(screen), state);
@@ -1468,7 +1555,7 @@ Desk::Desk()
         return item;
     };
     addGame(GameScreen::FederalHome, federal, {}, false);
-    addGame(GameScreen::FederalElection, federal, QStringLiteral("联邦改选"), false);
+    addGame(GameScreen::FederalElection, federal, federalElectionName, false);
     addGame(GameScreen::FederalParliament, federal, QStringLiteral("联邦议会模拟"), false);
     auto* billRoute = addPage(federal, billName, makeBillPage(clauses, save), false);
     DistrictMap::Select selectDistrict;
@@ -1476,7 +1563,7 @@ Desk::Desk()
     memberBranch->setData(0, payloadRole, districtRoute->data(0, payloadRole));
     memberBranch->setData(0, filterRole, false);
     addGame(GameScreen::RepublicHome, republic, {}, true);
-    addGame(GameScreen::RepublicElection, republic, QStringLiteral("州选举模拟"), true);
+    addGame(GameScreen::RepublicElection, republic, republicElectionName, true);
     addGame(GameScreen::RepublicParliament, republic, QStringLiteral("州议会模拟"), true);
     addGame(GameScreen::Cabinet, republic, QStringLiteral("总理与组阁"), true);
     for (const auto& row : members) {
@@ -1493,15 +1580,15 @@ Desk::Desk()
         asset.chop(QStringLiteral("_State").size());
         const QPixmap flagImage(QString(resource) + "assets/" + asset.toLower() + "/flag.png");
         if (!flagImage.isNull()) {
-            auto* flagPreview = new QLabel;
-            flagPreview->setPixmap(flagImage.scaled(160, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            flagPreview->setAccessibleName(name + QStringLiteral("现实旗帜参考"));
-            details->addWidget(flagPreview, 0, Qt::AlignLeft);
             QString caption = QStringLiteral("现实旗帜参考");
             if (state == "Svalbard_State" || state == "Jan_Mayen_State")
-                caption += QStringLiteral(" · 挪威国旗");
+                caption = QStringLiteral("加盟州设定旗帜");
             else if (state == "French_Guiana_State" || state == "Saint_Pierre_and_Miquelon_State")
                 caption += QStringLiteral(" · 地方非官方旗帜");
+            auto* flagPreview = new QLabel;
+            flagPreview->setPixmap(flagImage.scaled(160, 104, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            flagPreview->setAccessibleName(name + caption);
+            details->addWidget(flagPreview, 0, Qt::AlignLeft);
             details->addWidget(label(caption, "muted"));
         }
         details->addWidget(label(QStringLiteral("参考驻地 %1  ·  配置人口 %2")
@@ -1538,6 +1625,10 @@ Desk::Desk()
             navigation->setCurrentItem(billRoute);
         else if (title == electionName)
             navigation->setCurrentItem(electionRoute);
+        else if (title == federalElectionName)
+            navigation->setCurrentItem(gameRoutes->value(GameScreen::FederalElection));
+        else if (title == republicElectionName)
+            navigation->setCurrentItem(gameRoutes->value(GameScreen::RepublicElection));
         else if (title == federalFlagName)
             openSymbol(Symbol::FederalFlag);
         else if (title == republicFlagName)
@@ -1596,7 +1687,7 @@ Desk::Desk()
         QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0px 4px; font-weight: bold; }
     )");
     dataValid_ = validateData(districts, clauses, references, procedures) && validateSymbolResources()
-        && memberNames.size() == 9
+        && memberNames.size() == sim::otherStateCount + 1 && legislatureValid
         && memberBranch->parent() == federal && republic->parent() == memberBranch
         && fedConstitution->parent() == federal && stateConstitution->parent() == republic
         && federalSymbolsRoute->parent() == federal && republicSymbolsRoute->parent() == republic

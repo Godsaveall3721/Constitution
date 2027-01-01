@@ -10,16 +10,20 @@
 namespace sim {
 namespace {
 
-constexpr int houseSeats = 400;
 constexpr int upperSeatsPerRegion = 7;
-constexpr int otherStates = 8;
-constexpr int otherStateSeats = 3;
 constexpr int allParties = (1 << partyCount) - 1;
-constexpr Regions population{90, 88, 76, 64, 38, 52, 74, 68};
 constexpr std::array<Parties, regionCount> baseline{{
-    {34, 29, 23, 14}, {28, 37, 21, 14}, {24, 39, 16, 21}, {26, 34, 15, 25},
-    {30, 22, 37, 11}, {42, 24, 21, 13}, {39, 31, 13, 17}, {35, 29, 16, 20}
+    {62, 34, 4}, {64, 33, 3}, {68, 30, 2}, {63, 34, 3},
+    {57, 39, 4}, {63, 34, 3}, {61, 37, 2}, {56, 40, 4}
 }};
+
+// FU.9 presidential assembly sample: three whole votes per outside state.
+constexpr std::array<Parties, otherStateCount> presidentialDelegations{{
+    {2, 0, 1}, {1, 1, 1}, {2, 0, 1}, {1, 0, 2},
+    {2, 0, 1}, {1, 0, 2}, {1, 1, 1}, {2, 0, 1}
+}};
+constexpr Parties onePerParty{1, 1, 1};
+constexpr std::array<int, 4> previousParties{1, 0, 2, 1};
 
 bool partyValid(int party) { return party >= 0 && party < partyCount; }
 bool blocValid(int bloc) { return bloc > 0 && (bloc & ~allParties) == 0; }
@@ -69,13 +73,13 @@ int support(const Parties& chamber, int partyMask)
 
 Parties apportion(const Parties& weights, int seats) { return allocate(weights, seats); }
 
-Campaign::Campaign(Scenario scenario) { reset(scenario); }
+Campaign::Campaign(LegislatureConfig config, Scenario scenario) : legislature_(config) { reset(scenario); }
 
 void Campaign::reset(Scenario scenario)
 {
     month = houseDue = federalDue = 0;
     presidentDue = 12;
-    houseMonth = congressMonth = -1;
+    houseMonth = congressMonth = otherHouseMonth = -1;
     points = 8;
     player = 0;
     president = scenario == Scenario::Coexistence ? 1 : 0;
@@ -88,11 +92,13 @@ void Campaign::reset(Scenario scenario)
     senateChoice = SenateChoice::Pending;
     consecutiveTerms = 1;
     federalHouse = {};
-    indirectSenate = {20, 16, 12, 8};
+    electedOtherHouses_ = {};
+    federalOtherHouses_ = {};
+    indirectSenate = apportion({federalPartyBaseline[0], federalPartyBaseline[1], 0}, 56);
     regionalEffort_ = {};
     enactedKinds_ = 0;
     federalCredit_ = false;
-    election = makeElection(10);
+    election = makeElection(republicAdmissionPercent);
 }
 
 Result Campaign::advance()
@@ -119,16 +125,24 @@ Election Campaign::forecastHouse(int thresholdPercent) const
     return makeElection(thresholdPercent == 5 ? 5 : 10);
 }
 
+int Campaign::districtHouseSeats(int region) const
+{
+    if (region < 0 || region >= regionCount)
+        return 0;
+    return legislature_.population[region] / citizensPerHouseSeat;
+}
+
 Election Campaign::makeElection(int thresholdPercent) const
 {
     Election result;
-    const auto seats = allocate(population, houseSeats);
     std::array<Parties, regionCount> supportByRegion{};
     for (int i = 0; i < regionCount; ++i) {
         auto& weights = supportByRegion[i];
-        weights = baseline[i];
-        weights[player] = std::max(1, weights[player] + regionalEffort_[i] + mandate);
-        const auto ballots = apportion(weights, population[i] * 100);
+        for (int p = 0; p < partyCount; ++p)
+            weights[p] = baseline[i][p] * 100;
+        // Mobilization grows a party's existing local base proportionally.
+        weights[player] += baseline[i][player] * (regionalEffort_[i] + mandate);
+        const auto ballots = apportion(weights, legislature_.population[i] / 10000);
         for (int p = 0; p < partyCount; ++p)
             result.votes[p] += ballots[p];
     }
@@ -136,10 +150,10 @@ Election Campaign::makeElection(int thresholdPercent) const
     for (int i = 0; i < regionCount; ++i) {
         auto eligible = supportByRegion[i];
         for (int p = 0; p < partyCount; ++p) {
-            if (result.votes[p] * 100 < allVotes * thresholdPercent)
+            if (result.votes[p] * 100LL < allVotes * 1LL * thresholdPercent)
                 eligible[p] = 0;
         }
-        result.regionSeats[i] = apportion(eligible, seats[i]);
+        result.regionSeats[i] = apportion(eligible, districtHouseSeats(i));
         const auto direct = apportion(eligible, upperSeatsPerRegion);
         for (int p = 0; p < partyCount; ++p) {
             result.house[p] += result.regionSeats[i][p];
@@ -187,27 +201,42 @@ Result Campaign::electHouse(int referendumYes, int thresholdPercent)
     return Result::Done;
 }
 
-Parties Campaign::federalDelegation(int state) const
+Parties Campaign::forecastFederalDelegation(int state) const
 {
     if (state == 0)
-        return federalHouse;
-    if (state < 1 || state > otherStates || congressMonth < 0)
+        return houseMonth == month ? election.house : forecastHouse(republicAdmissionPercent).house;
+    if (state < 1 || state > otherStateCount)
         return {};
-    const int strongParty = state % partyCount;
-    const int secondary = (state + 1) % partyCount;
-    Parties seats{};
-    seats[strongParty] = 2;
-    seats[secondary] = 1;
-    return seats;
+    if (otherHouseMonth == month)
+        return electedOtherHouses_[state - 1];
+    return apportion(federalPartyBaseline, legislature_.otherHouseSeats[state - 1]);
+}
+
+Parties Campaign::federalDelegation(int state) const
+{
+    if (congressMonth < 0 || state < 0 || state > otherStateCount)
+        return {};
+    return state == 0 ? federalHouse : federalOtherHouses_[state - 1];
+}
+
+Result Campaign::electOtherHouses()
+{
+    if (month < federalDue || otherHouseMonth == month)
+        return Result::TooSoon;
+    for (int i = 0; i < otherStateCount; ++i)
+        electedOtherHouses_[i] = forecastFederalDelegation(i + 1);
+    otherHouseMonth = month;
+    return Result::Done;
 }
 
 Result Campaign::renewCongress()
 {
     if (month < federalDue)
         return Result::TooSoon;
-    if (houseMonth != month)
+    if (houseMonth != month || otherHouseMonth != month)
         return Result::PendingEvent;
-    federalHouse = apportion(election.house, 96);
+    federalHouse = election.house;
+    federalOtherHouses_ = electedOtherHouses_;
     congressMonth = month;
     federalDue = month + 48;
     federalCredit_ = false;
@@ -223,9 +252,10 @@ PresidentialRace Campaign::previewPresident(int transferToLeader, int federalLea
     Parties votes = election.votes;
     if (nextMode == Mode::Direct) {
         // A compact turnout model for the temporary voters from the other eight states.
-        votes[federalLean] += 3600;
+        const auto external = apportion(federalPartyBaseline, 3600);
         for (int p = 0; p < partyCount; ++p)
-            votes[p] += 400;
+            votes[p] += external[p];
+        votes[federalLean] += 1600;
     } else {
         votes = senate();
         for (int p = 0; p < partyCount; ++p)
@@ -235,8 +265,10 @@ PresidentialRace Campaign::previewPresident(int transferToLeader, int federalLea
             for (int p = 0; p < partyCount; ++p)
                 votes[p] += delegates[p];
         }
-        for (int state = 1; state <= otherStates; ++state)
-            votes[(state + federalLean) % partyCount] += otherStateSeats;
+        for (const auto& delegation : presidentialDelegations) {
+            for (int p = 0; p < partyCount; ++p)
+                votes[p] += delegation[p];
+        }
     }
     if (consecutiveTerms >= 2 && partyValid(president))
         votes[president] = 0;
@@ -261,13 +293,14 @@ PresidentialRace Campaign::previewPresident(int transferToLeader, int federalLea
         return race;
     }
     race.runoff = true;
-    Parties order{0, 1, 2, 3};
+    Parties order{};
+    std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [votes](int left, int right) { return votes[left] > votes[right]; });
     if (votes[order[1]] == votes[order[2]])
         return race;
     race.finalistA = order[0];
     race.finalistB = order[1];
-    const int available = votes[order[2]] + votes[order[3]];
+    const int available = total(votes) - votes[order[0]] - votes[order[1]];
     const int transfer = (available * transferToLeader + 50) / 100;
     race.finalA = votes[order[0]] + transfer;
     race.finalB = votes[order[1]] + available - transfer;
@@ -322,8 +355,8 @@ Result Campaign::nominatePremier(int candidate, int partyMask, int concessions)
     if (!blocValid(partyMask) || !contains(partyMask, candidate))
         return Result::Invalid;
     const int partners = partyMask & ~(1 << candidate);
-    const Parties onePerParty{1, 1, 1, 1};
-    if ((concessions & partners) != partners || support(onePerParty, concessions) > 2)
+    if (concessions < 0 || (concessions & ~allParties) || (concessions & partners) != partners
+        || support(onePerParty, concessions) > 2)
         return Result::Invalid;
     if (nominee >= 0 && (nominee != candidate || nominationBloc != partyMask))
         return Result::Locked;
@@ -436,7 +469,7 @@ void Campaign::recordFederalBill(bool passed)
 std::string Campaign::encode() const
 {
     std::ostringstream out;
-    out << "2 " << month << ' ' << houseDue << ' ' << federalDue << ' ' << presidentDue << ' '
+    out << "4 " << month << ' ' << houseDue << ' ' << federalDue << ' ' << presidentDue << ' '
         << houseMonth << ' ' << congressMonth << ' ' << points << ' ' << player << ' ' << president << ' '
         << consecutiveTerms << ' ' << premier << ' ' << caretaker << ' ' << coalition << ' ' << mandate << ' '
         << referendum << ' ' << refusedAppointments << ' ' << nominee << ' ' << nominationBloc << ' '
@@ -452,15 +485,20 @@ std::string Campaign::encode() const
         write(seats);
     write(federalHouse);
     write(indirectSenate);
+    out << ' ' << otherHouseMonth;
+    for (const auto& electionResult : electedOtherHouses_)
+        write(electionResult);
+    for (const auto& delegation : federalOtherHouses_)
+        write(delegation);
     return out.str();
 }
 
 bool Campaign::decode(const std::string& input)
 {
-    Campaign copy;
+    Campaign copy(legislature_);
     std::istringstream in(input);
     int version, mode, next, senate;
-    if (!(in >> version) || version != 2)
+    if (!(in >> version) || (version != 2 && version != 3 && version != 4))
         return false;
     in >> copy.month >> copy.houseDue >> copy.federalDue >> copy.presidentDue
        >> copy.houseMonth >> copy.congressMonth >> copy.points >> copy.player >> copy.president
@@ -470,31 +508,117 @@ bool Campaign::decode(const std::string& input)
        >> copy.enactedKinds_ >> copy.federalCredit_;
     const auto read = [&in](auto& values) { for (int& value : values) in >> value; };
     read(copy.regionalEffort_);
-    read(copy.election.votes);
-    read(copy.election.house);
-    read(copy.election.directSenate);
+    const auto readParties = [&](Parties& values) {
+        if (version >= 3) {
+            read(values);
+            return true;
+        }
+        std::array<int, previousParties.size()> previous{};
+        read(previous);
+        values = {};
+        for (size_t i = 0; i < previous.size(); ++i) {
+            if (previous[i] < 0 || previous[i] > 55000)
+                return false;
+            values[previousParties[i]] += previous[i];
+        }
+        return true;
+    };
+    if (!readParties(copy.election.votes) || !readParties(copy.election.house)
+        || !readParties(copy.election.directSenate))
+        return false;
     for (auto& seats : copy.election.regionSeats)
-        read(seats);
-    read(copy.federalHouse);
-    read(copy.indirectSenate);
+        if (!readParties(seats))
+            return false;
+    if (!readParties(copy.federalHouse) || !readParties(copy.indirectSenate) || !in)
+        return false;
+    if (version == 4) {
+        in >> copy.otherHouseMonth;
+        for (auto& electionResult : copy.electedOtherHouses_)
+            read(electionResult);
+        for (auto& delegation : copy.federalOtherHouses_)
+            read(delegation);
+    }
+    if (version == 2) {
+        for (int* party : {&copy.player, &copy.president, &copy.premier, &copy.caretaker, &copy.nominee}) {
+            if (*party < -1 || *party >= static_cast<int>(previousParties.size()))
+                return false;
+            if (*party >= 0)
+                *party = previousParties[*party];
+        }
+        for (int* mask : {&copy.coalition, &copy.nominationBloc}) {
+            if (*mask < 0 || *mask >= (1 << previousParties.size()))
+                return false;
+            int remapped = 0;
+            for (size_t i = 0; i < previousParties.size(); ++i)
+                if (*mask & (1 << i))
+                    remapped |= 1 << previousParties[i];
+            *mask = remapped;
+        }
+    }
     const auto bounds = [](const auto& values, int limit) {
         return std::all_of(values.begin(), values.end(), [limit](int value) { return value >= 0 && value <= limit; });
     };
     if (!in || mode < 0 || mode > 1 || next < 0 || next > 1 || senate < 0 || senate > 2
         || !partyValid(copy.player) || !partyValid(copy.president) || copy.month < 0 || copy.month > 1000000
         || copy.houseDue < copy.month || copy.federalDue < copy.month || copy.presidentDue < copy.month
+        || copy.otherHouseMonth < -1 || copy.otherHouseMonth > copy.month
         || copy.points < 0 || copy.points > 8 || copy.referendum < 0 || copy.referendum > 100
         || copy.mandate < 0 || copy.mandate > 15 || copy.consecutiveTerms < 1 || copy.consecutiveTerms > 2
+        || copy.coalition < 0 || copy.coalition > allParties
+        || copy.nominationBloc < 0 || copy.nominationBloc > allParties
         || copy.enactedKinds_ < 0 || copy.enactedKinds_ > 7
-        || !bounds(copy.regionalEffort_, 64) || !bounds(copy.election.votes, 55000)
-        || !bounds(copy.election.house, 400) || !bounds(copy.election.directSenate, 56)
-        || !bounds(copy.federalHouse, 96) || !bounds(copy.indirectSenate, 56)
+        || !bounds(copy.regionalEffort_, 64) || !bounds(copy.election.votes, std::numeric_limits<int>::max() / partyCount)
+        || !bounds(copy.election.house, version < 4 ? 400 : 100000)
+        || !bounds(copy.federalHouse, version < 4 ? 96 : 100000)
+        || !bounds(copy.election.directSenate, 56) || !bounds(copy.indirectSenate, 56)
         || (!partyValid(copy.premier) && copy.premier != -1) || (!partyValid(copy.nominee) && copy.nominee != -1)
         || (!partyValid(copy.caretaker) && copy.caretaker != -1))
         return false;
     for (const auto& seats : copy.election.regionSeats) {
-        if (!bounds(seats, 400))
+        if (!bounds(seats, version < 4 ? 400 : 100000))
             return false;
+    }
+    for (int i = 0; i < otherStateCount; ++i) {
+        if (!bounds(copy.federalOtherHouses_[i], 100000) || !bounds(copy.electedOtherHouses_[i], 100000))
+            return false;
+    }
+    if (version == 2) {
+        // Translate the retired party roster without losing the seats or dates on file.
+        const auto continueStateChamber = [](Parties& seats) {
+            if (!seats[socialistParty])
+                return;
+            const int filled = total(seats);
+            seats[socialistParty] = 0;
+            if (total(seats) == 0)
+                seats = {federalPartyBaseline[0], federalPartyBaseline[1], 0};
+            seats = apportion(seats, filled);
+        };
+        for (auto& seats : copy.election.regionSeats)
+            continueStateChamber(seats);
+        continueStateChamber(copy.election.directSenate);
+        continueStateChamber(copy.indirectSenate);
+        continueStateChamber(copy.federalHouse);
+    }
+    if (version < 4) {
+        const auto forecast = copy.makeElection(republicAdmissionPercent);
+        if (copy.houseMonth < 0) {
+            copy.election = forecast;
+        } else {
+            copy.election.house = {};
+            for (int i = 0; i < regionCount; ++i) {
+                auto& seats = copy.election.regionSeats[i];
+                seats = total(seats) > 0 ? apportion(seats, copy.districtHouseSeats(i)) : forecast.regionSeats[i];
+                for (int p = 0; p < partyCount; ++p)
+                    copy.election.house[p] += seats[p];
+            }
+        }
+        if (copy.congressMonth >= 0) {
+            copy.federalHouse = copy.houseMonth == copy.congressMonth
+                ? copy.election.house : apportion(copy.federalHouse, total(copy.election.house));
+            for (int i = 0; i < otherStateCount; ++i)
+                copy.electedOtherHouses_[i] = copy.federalOtherHouses_[i] = copy.forecastFederalDelegation(i + 1);
+            copy.otherHouseMonth = copy.congressMonth;
+        }
     }
     copy.currentMode = static_cast<Mode>(mode);
     copy.nextMode = static_cast<Mode>(next);

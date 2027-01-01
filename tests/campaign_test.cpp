@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 
 namespace {
 void check(bool condition, const char* name)
@@ -16,7 +17,37 @@ void check(bool condition, const char* name)
 int main()
 {
     using namespace sim;
-    Campaign game;
+    constexpr int all = (1 << partyCount) - 1;
+    constexpr LegislatureConfig chambers{{90000000, 88000000, 76000000, 64000000, 38000000, 52000000, 74000000, 68000000},
+                                         {65, 56, 31, 63, 19, 15, 0, 55}};
+    constexpr int newHouseSize = 1219;
+    Campaign federation(chambers);
+    Parties projected{};
+    for (int i = 0; i < 9; ++i) {
+        const auto state = federation.forecastFederalDelegation(i);
+        for (int p = 0; p < partyCount; ++p)
+            projected[p] += state[p];
+    }
+    check(total(projected) == 1523 && projected[0] > 913 && projected[socialistParty] > 0
+          && projected[socialistParty] < 153, "federal seats come from all state citizens chambers");
+    check(federation.districtHouseSeats(0) == 200 && federation.districtHouseSeats(2) == 168,
+          "regional quota uses complete groups of 450000 citizens");
+    check(total(federation.forecastFederalDelegation(1)) == 65 && total(federation.forecastFederalDelegation(7)) == 0,
+          "member-state chamber sizes are respected");
+    check(federation.forecastFederalDelegation(0)[socialistParty] == 0, "Republic contributes no Socialist federal delegates");
+    check(federation.election.house[socialistParty] == 0 && federation.senate()[socialistParty] == 0,
+          "Republic two-chamber admission rule");
+    Campaign socialist(chambers);
+    socialist.player = socialistParty;
+    socialist.mandate = 15;
+    for (int i = 0; i < 8; ++i)
+        socialist.campaignIn(0);
+    const auto lowerThreshold = socialist.forecastHouse(5);
+    check(lowerThreshold.votes[socialistParty] > 0 && lowerThreshold.house[socialistParty] == 0
+          && lowerThreshold.directSenate[socialistParty] == 0,
+          "under either constitutional threshold Socialist votes count but win no seats");
+
+    Campaign game(chambers);
     check(game.advance() == Result::PendingEvent, "do not skip a due election");
     check(game.renewCongress() == Result::PendingEvent, "state election precedes federal transfer");
     const auto baseline = game.election.votes[0];
@@ -24,10 +55,15 @@ int main()
         check(game.campaignIn(0) == Result::Done, "campaign resources");
     check(game.campaignIn(0) == Result::NoPoints, "campaign resources cannot overdraw");
     check(game.electHouse(49, 10) == Result::Done, "regular election");
-    check(total(game.election.house) == 400 && total(game.election.directSenate) == 56, "seat counts");
+    check(total(game.election.house) == newHouseSize && total(game.election.directSenate) == 56, "seat counts");
+    for (int i = 0; i < regionCount; ++i)
+        check(total(game.election.regionSeats[i]) == chambers.population[i] / citizensPerHouseSeat,
+              "each district has at least the constitutional population per seat");
     check(game.election.votes[0] > baseline, "campaign changes results");
     check(game.nextMode == Mode::Assembly, "referendum route");
-    check(game.renewCongress() == Result::Done && total(game.federalHouse) == 96, "dual mandate");
+    check(game.renewCongress() == Result::PendingEvent, "other citizens chambers are also required");
+    check(game.electOtherHouses() == Result::Done, "other citizens chambers return new members");
+    check(game.renewCongress() == Result::Done && game.federalHouse == game.election.house, "all new state deputies hold dual mandate");
     const auto originalSnapshot = game.federalHouse;
 
     check(game.nominatePremier(0, 3, 2) == Result::PendingEvent, "senate first decides whether to form a government");
@@ -35,40 +71,67 @@ int main()
     check(game.chooseSenate(false, 0, 1) == Result::Locked, "joint formation is binding");
     check(game.nominatePremier(2, 3, 2) == Result::Invalid, "nominee belongs to a supporting party");
     check(game.nominatePremier(0, 7, 2) == Result::Invalid, "coalition needs promises");
-    check(game.nominatePremier(0, 15, 14) == Result::Invalid, "concession budget limits grand coalitions");
+    check(game.nominatePremier(0, all, 14) == Result::Invalid, "concession masks cannot refer to a retired party");
     check(game.nominatePremier(0, 7, 6) == Result::Done, "joint meeting elects premier");
     check(game.appointPremier(true) == Result::Done && game.appointPremier(true) == Result::Done, "two appointment refusals");
     check(game.appointPremier(true) == Result::Locked && game.appointPremier(false) == Result::Done, "parliament confirms premier");
     check(game.premier == 0, "premier takes office");
-    check(game.noConfidence(1, 15, true) == Result::Done && game.premier == 1, "constructive replacement by elected senators");
-    check(game.stateBill(BillKind::IdenticalText, 15, 0, true) == BillStatus::SenateRejected, "absolute bicameral route");
-    check(game.stateBill(BillKind::Ordinary, 15, 0, false) == BillStatus::Reconsideration, "ordinary bill goes to reconsideration");
-    check(game.stateBill(BillKind::Ordinary, 15, 0, true) == BillStatus::Passed, "ordinary bill can clear reconsideration");
+    check(game.noConfidence(1, all, true) == Result::Done && game.premier == 1, "constructive replacement by elected senators");
+    check(game.stateBill(BillKind::IdenticalText, all, 0, true) == BillStatus::SenateRejected, "absolute bicameral route");
+    check(game.stateBill(BillKind::Ordinary, all, 0, false) == BillStatus::Reconsideration, "ordinary bill goes to reconsideration");
+    check(game.stateBill(BillKind::Ordinary, all, 0, true) == BillStatus::Passed, "ordinary bill can clear reconsideration");
     const auto mandate = game.mandate;
-    game.stateBill(BillKind::Ordinary, 15, 0, true);
+    game.stateBill(BillKind::Ordinary, all, 0, true);
     check(game.mandate == mandate, "the same class cannot repeatedly award a bonus");
     check(game.advance() == Result::Done && game.advance() == Result::Done && game.month == 12, "advance to presidential election");
     check(game.advance() == Result::PendingEvent, "must resolve presidential vote");
     const auto race = game.previewPresident(50, 0);
     check(race.valid && race.winner >= 0 && game.electPresident(50, 0) == Result::Done, "assembly election");
     check(game.federalHouse == originalSnapshot, "presidential race does not alter congress composition");
-    Campaign restored;
+    Campaign restored(chambers);
     check(restored.decode(game.encode()) && restored.encode() == game.encode(), "save and reload");
     const auto saved = restored.encode();
     check(!restored.decode("2 -9") && restored.encode() == saved, "malformed save leaves existing state intact");
 
-    Campaign direct(Scenario::Direct);
+    std::ostringstream previous;
+    previous << "2 6 48 48 12 0 0 6 0 1 1 3 -1 11 4 42 0 -1 0 3 0 1 1 1 2 0 0"
+             << " 16 0 0 0 0 0 0 0 15000 20000 5000 15000"
+             << " 96 104 32 168 20 24 2 10";
+    for (int region = 0; region < regionCount; ++region)
+        previous << " 12 13 4 21";
+    previous << " 24 28 6 38 20 16 12 8";
+    Campaign migrated(chambers);
+    check(migrated.decode(previous.str()) && migrated.encode().front() == '4', "v2 party and quota migration");
+    check(migrated.month == 6 && migrated.player == 1 && migrated.president == 0 && migrated.premier == 1,
+          "migration preserves timeline and maps officeholders");
+    check(migrated.coalition == 3 && total(migrated.election.house) == newHouseSize
+          && migrated.federalHouse == migrated.election.house && migrated.senate()[socialistParty] == 0
+          && migrated.federalHouse[socialistParty] == 0, "migration recalculates chamber sizes and preserves party affiliation");
+
+    auto boundaries = chambers;
+    boundaries.population[0] = 899999;
+    boundaries.population[1] = 900000;
+    const Campaign rounded(boundaries);
+    check(rounded.districtHouseSeats(0) == 1 && rounded.districtHouseSeats(1) == 2,
+          "district just below a second quota cannot receive a second seat");
+
+    Campaign direct(chambers, Scenario::Direct);
     check(direct.electHouse(50, 5) == Result::Done && direct.nextMode == Mode::Direct, "half is enough in referendum");
-    check(direct.renewCongress() == Result::Done, "federal congress seated");
+    check(direct.electOtherHouses() == Result::Done && direct.renewCongress() == Result::Done, "federal congress seated");
     const auto federalSeats = direct.federalHouse;
     check(direct.chooseSenate(true, 32, 1) == Result::Locked, "joint cabinet only in assembly mode");
     check(direct.nominatePremier(0, 7, 6) == Result::Done && direct.appointPremier(false) == Result::Done, "direct-mode confidence vote");
-    check(direct.noConfidence(0, 15, false) == Result::Done && direct.caretaker == 0, "direct-mode no-confidence leaves caretaker");
+    check(direct.noConfidence(0, all, false) == Result::Done && direct.caretaker == 0, "direct-mode no-confidence leaves caretaker");
     check(direct.earlyElection(21, 10) == Result::TooSoon, "first twelve months protected");
     direct.advance();
     direct.advance();
     check(direct.earlyElection(20, 10) == Result::Locked, "early-election procedural case still pending");
-    check(direct.earlyElection(21, 10) == Result::Done && direct.federalHouse == federalSeats, "early state election preserves federal members");
+    direct.player = 1;
+    for (int i = 0; i < 8; ++i)
+        direct.campaignIn(0);
+    check(direct.earlyElection(21, 10) == Result::Done && direct.election.house != federalSeats
+          && direct.federalHouse == federalSeats && total(direct.federalDelegation(4)) == 63,
+          "early state election changes the state chamber and preserves federal members");
     check(direct.houseDue == 48 && !direct.termReferendumHeld && direct.nextMode == Mode::Direct, "early election preserves dates and presidential mode");
     check(direct.previewPresident(60, 0).valid && direct.electPresident(60, 0) == Result::Done, "direct election and runoff");
 }

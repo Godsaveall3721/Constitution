@@ -17,8 +17,12 @@ typedef enum {
     MAP_ATLAS_LAND,
     MAP_ATLAS_ADMIN1_LINES,
     MAP_ATLAS_COUNTRY_LINES,
+    MAP_ATLAS_OVERVIEW,
     MAP_ATLAS_DISTRICT,
-    MAP_ATLAS_AGGREGATE
+    MAP_ATLAS_AGGREGATE,
+    MAP_ATLAS_CHILD_LINES,
+    MAP_ATLAS_PROVINCE_LINES,
+    MAP_ATLAS_SOVEREIGN_LINES
 } MapAtlasRole;
 
 typedef enum {
@@ -50,6 +54,11 @@ void map_atlas_render(const MapAtlasFeature *features, size_t count, MapBounds v
                       MapAtlasDrawPath draw, void *user);
 
 MapAtlasStyle map_atlas_focus_style(MapAtlasFocus focus);
+
+/* Extracts a display outline, closing seams up to two pixels wide. The four
+ * buffers share the same stride and have at least three pixels of padding. */
+void map_atlas_outline_mask(const uint8_t *land, uint8_t *expanded, uint8_t *closed, uint8_t *outline,
+                            size_t width, size_t height, size_t stride);
 
 double map_atlas_edge_distance(const MapPoint *points, const MapRing *rings, size_t count,
                                MapPoint query, double maximum_squared);
