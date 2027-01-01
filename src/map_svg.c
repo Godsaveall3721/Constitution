@@ -425,8 +425,7 @@ static void start_element(void *user, const char *name, const char **attrs)
     const char *country = attribute(attrs, "data-map-country", NULL);
     const char *reference = attribute(attrs, "data-map-reference", NULL);
     const char *source = attribute(attrs, "data-source", NULL);
-    const char *color = attribute(attrs, "fill", NULL);
-    const char *strings[] = {id, label, country, reference, source, color};
+    const char *strings[] = {id, label, country, reference, source};
     size_t bytes = 0;
     for (size_t i = 0; i < sizeof(strings) / sizeof(strings[0]); ++i)
         if (strings[i])
@@ -454,8 +453,7 @@ static void start_element(void *user, const char *name, const char **attrs)
     frame->node.country = country ? copy_attribute(country, &storage) : parent ? parent->node.country : NULL;
     frame->node.district = kind ? frame->node.id : inherited_district;
     frame->node.reference = copy_attribute(reference, &storage);
-    frame->node.source = copy_attribute(source, &storage);
-    frame->node.color = color ? copy_attribute(color, &storage) : parent ? parent->node.color : NULL;
+    frame->node.source = source ? copy_attribute(source, &storage) : parent ? parent->node.source : NULL;
     frame->node.layer = MAP_SVG_LAND;
     if (frame->hidden)
         return;
@@ -478,12 +476,12 @@ static void start_element(void *user, const char *name, const char **attrs)
     const char *path = polygon ? attribute(attrs, "points", NULL) : attribute(attrs, "d", NULL);
     if ((!polygon && strcmp(name, "path")) || !path || !*path)
         return;
-    if (!strcmp(layer, "district") && *frame->node.district)
+    if (*frame->node.district && (!*layer || !strcmp(layer, "district")))
         frame->node.layer = MAP_SVG_DISTRICT;
-    else if (!strcmp(layer, "outline") || frame->fill == PAINT_NONE)
-        frame->node.layer = MAP_SVG_OUTLINE;
     else if (!strcmp(layer, "subdivision"))
         frame->node.layer = MAP_SVG_SUBDIVISION;
+    else if (!strcmp(layer, "outline") || frame->fill == PAINT_NONE)
+        frame->node.layer = MAP_SVG_OUTLINE;
     if (frame->node.layer == MAP_SVG_OUTLINE && frame->stroke == PAINT_NONE)
         return;
 

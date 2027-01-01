@@ -5,6 +5,31 @@ static int intersects(MapBounds a, MapBounds b)
     return a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top;
 }
 
+static uint32_t color_channel(uint32_t hue, uint32_t offset, uint32_t low, uint32_t high)
+{
+    const int phase = (int)((hue + offset) % 1536u);
+    int ramp = phase < 1024 - phase ? phase : 1024 - phase;
+    if (ramp < 0)
+        ramp = 0;
+    if (ramp > 256)
+        ramp = 256;
+    return high - (high - low) * (uint32_t)ramp / 256u;
+}
+
+uint32_t map_atlas_block_color(const char *id, unsigned depth)
+{
+    uint32_t hash = 2166136261u;
+    for (const unsigned char *ch = (const unsigned char *)id; *ch; ++ch)
+        hash = (hash ^ *ch) * 16777619u;
+    const uint32_t hue = hash % 1536u;
+    const uint32_t high = 219u + ((hash >> 20) % 25u);
+    const uint32_t low = 158u + ((hash >> 12) % 24u) - (depth < 8 ? depth : 8) * 3u;
+    return 0xff000000u
+        | (color_channel(hue, 1280u, low, high) << 16)
+        | (color_channel(hue, 768u, low, high) << 8)
+        | color_channel(hue, 256u, low, high);
+}
+
 static MapAtlasStyle base_style(const MapAtlasFeature *feature)
 {
     if (feature->role == MAP_ATLAS_LAND)

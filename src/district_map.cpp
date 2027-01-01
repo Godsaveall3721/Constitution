@@ -4,10 +4,12 @@
 #include "map_tiles.h"
 
 #include <QApplication>
+#include <QColor>
 #include <QFile>
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPolygonF>
 #include <QSet>
 #include <QToolTip>
 #include <QTransform>
@@ -60,6 +62,7 @@ struct AtlasReader {
     DistrictBasemap* basemap;
     QMap<QString, DistrictBoundary>* districts;
     QMap<QString, DistrictHierarchyEntry>* hierarchy;
+    QVector<QString> order;
 };
 
 int visitAtlas(const MapSvgNode* node, const MapSvgShape* shape, void* user)
@@ -68,8 +71,6 @@ int visitAtlas(const MapSvgNode* node, const MapSvgShape* shape, void* user)
     if (node->layer == MAP_SVG_DISTRICT) {
         auto& boundary = (*atlas.districts)[QString::fromUtf8(node->district)];
         addBoundary(boundary, *shape);
-        if (node->color)
-            boundary.fill = QColor(QString::fromUtf8(node->color));
         if (node->reference || node->source)
             boundary.reference = QString::fromUtf8(node->reference ? node->reference : node->source);
         boundary.schematic = boundary.schematic || node->reference;
@@ -92,23 +93,52 @@ int visitAtlas(const MapSvgNode* node, const MapSvgShape* shape, void* user)
 
 int visitDistrict(const char* id, const char* parent, const char* kind, const char* label, void* user)
 {
-    auto& hierarchy = *static_cast<AtlasReader*>(user)->hierarchy;
+    auto& atlas = *static_cast<AtlasReader*>(user);
+    auto& hierarchy = *atlas.hierarchy;
     const auto key = QString::fromUtf8(id);
     if (hierarchy.contains(key))
         return 0;
-    hierarchy.insert(key, {QString::fromUtf8(parent), QString::fromUtf8(kind), QString::fromUtf8(label)});
+    const auto parentKey = QString::fromUtf8(parent);
+    const auto upper = hierarchy.constFind(parentKey);
+    const unsigned depth = upper == hierarchy.cend() ? 0 : upper->depth + 1;
+    hierarchy.insert(key, {parentKey, QString::fromUtf8(kind), QString::fromUtf8(label), depth});
+    atlas.order.append(key);
     return 1;
+}
+
+void collectParentBoundaries(AtlasReader& atlas)
+{
+    auto& boundaries = *atlas.districts;
+    QMap<QString, QPainterPath> children;
+    // SVG groups arrive parent-first. Work upward so a parent's path consists only
+    // of the distinct child areas whose geometry was stored in the SVG.
+    for (auto id = atlas.order.crbegin(); id != atlas.order.crend(); ++id) {
+        auto found = boundaries.find(*id);
+        auto childPaths = children.take(*id);
+        if (found == boundaries.end() && !childPaths.isEmpty()) {
+            DistrictBoundary parent;
+            parent.outline = childPaths.simplified();
+            for (const auto& ring : parent.outline.toSubpathPolygons()) {
+                if (ring.size() < 4)
+                    continue;
+                parent.rings.append({static_cast<size_t>(parent.points.size()),
+                                     static_cast<size_t>(ring.size()), 1});
+                for (const auto& point : ring)
+                    parent.points.append(coordinates(point));
+            }
+            if (!parent.outline.isEmpty())
+                found = boundaries.insert(*id, std::move(parent));
+        }
+        const auto entry = atlas.hierarchy->constFind(*id);
+        if (found != boundaries.end() && !entry->parent.isEmpty() && !entry->kind.startsWith(QStringLiteral("参考")))
+            children[entry->parent].addPath(found->outline);
+    }
 }
 
 bool isOverview(const DistrictMapArea& area)
 {
     return area.kind == DistrictMapArea::Kind::Region || area.kind == DistrictMapArea::Kind::Province
         || area.id == QStringLiteral("The_Republic_State");
-}
-
-QRgb fillColor(const DistrictBoundary& boundary)
-{
-    return boundary.fill.isValid() ? boundary.fill.rgba() : 0xff8cb1c7u;
 }
 
 } // namespace
@@ -120,10 +150,12 @@ bool readDistrictAtlas(DistrictBasemap& basemap, QMap<QString, DistrictBoundary>
     if (!file.open(QIODevice::ReadOnly))
         return false;
     const auto contents = file.readAll();
-    AtlasReader reader{&basemap, &boundaries, &hierarchy};
-    return map_svg_read_document(contents.constData(), static_cast<size_t>(contents.size()),
-                                 visitAtlas, visitDistrict, &reader)
-        && !basemap.isEmpty() && boundaries.contains(QStringLiteral("The_Republic_State"));
+    AtlasReader reader{&basemap, &boundaries, &hierarchy, {}};
+    if (!map_svg_read_document(contents.constData(), static_cast<size_t>(contents.size()),
+                               visitAtlas, visitDistrict, &reader))
+        return false;
+    collectParentBoundaries(reader);
+    return !basemap.isEmpty() && boundaries.contains(QStringLiteral("The_Republic_State"));
 }
 
 DistrictMap::DistrictMap(DistrictBasemap basemap, QMap<QString, DistrictBoundary> boundaries,
@@ -354,9 +386,17 @@ void DistrictMap::rebuildTileScene()
         scene.add(it->subdivisions, MAP_ATLAS_ADMIN1_LINES, MAP_ATLAS_NORMAL);
     }
     if (layer_ != Layer::Federal) {
-        const auto unionLand = boundaries_.constFind(QStringLiteral("Federal_Union"));
-        if (unionLand != boundaries_.cend())
-            scene.add(unionLand->outline, MAP_ATLAS_LAND, MAP_ATLAS_NORMAL);
+        using Kind = DistrictMapArea::Kind;
+        for (const auto& area : areas_) {
+            const bool land = area.kind == Kind::Province || area.kind == Kind::City
+                || area.kind == Kind::FederalDistrict || area.kind == Kind::Territory
+                || (area.kind == Kind::Member && area.id != QStringLiteral("The_Republic_State"));
+            if (!land)
+                continue;
+            const auto boundary = boundaries_.constFind(area.id);
+            if (boundary != boundaries_.cend())
+                scene.add(boundary->outline, MAP_ATLAS_LAND, MAP_ATLAS_NORMAL);
+        }
     }
     if (layer_ == Layer::Local || layer_ == Layer::Subdistricts || layer_ == Layer::Communes) {
         for (const auto& area : areas_) {
@@ -367,7 +407,7 @@ void DistrictMap::rebuildTileScene()
             const auto boundary = boundaries_.constFind(area.id);
             if (boundary == boundaries_.cend())
                 continue;
-            scene.add(boundary->outline, MAP_ATLAS_OVERVIEW, MAP_ATLAS_NORMAL, fillColor(*boundary));
+            scene.add(boundary->outline, MAP_ATLAS_OVERVIEW, MAP_ATLAS_NORMAL, area.color);
         }
     }
     active_ = nullptr;
@@ -384,7 +424,7 @@ void DistrictMap::rebuildTileScene()
         if (role == MAP_ATLAS_AGGREGATE && !selected)
             continue;
         scene.add(boundary->outline, role, selected ? MAP_ATLAS_SELECTED : MAP_ATLAS_NORMAL,
-                  fillColor(*boundary), boundary->schematic);
+                  area.color, boundary->schematic);
         if (layer_ == Layer::Local && area.kind == DistrictMapArea::Kind::Province)
             scene.add(boundary->outline, MAP_ATLAS_PROVINCE_LINES, MAP_ATLAS_NORMAL);
         if (selected)
@@ -402,12 +442,14 @@ void DistrictMap::rebuildTileScene()
     }
 
     const auto republic = boundaries_.constFind(QStringLiteral("The_Republic_State"));
-    if (republic != boundaries_.cend())
+    if (republic != boundaries_.cend() && layer_ != Layer::Reference)
         scene.add(republic->outline, MAP_ATLAS_SOVEREIGN_LINES, MAP_ATLAS_NORMAL);
     if (layer_ != Layer::Federal) {
-        const auto rome = boundaries_.constFind(QStringLiteral("Federal_Rome_District"));
-        if (rome != boundaries_.cend())
-            scene.add(rome->outline, MAP_ATLAS_DISTRICT, MAP_ATLAS_NORMAL, fillColor(*rome));
+        const auto rome = areaIndex_.constFind(QStringLiteral("Federal_Rome_District"));
+        if (rome != areaIndex_.cend()) {
+            const auto& area = areas_[*rome];
+            scene.add(boundaries_.value(area.id).outline, MAP_ATLAS_DISTRICT, MAP_ATLAS_NORMAL, area.color);
+        }
     }
     tiles_->setScene(std::move(scene));
     tileSceneDirty_ = false;

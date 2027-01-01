@@ -16,7 +16,7 @@ static int visit_svg(const MapSvgNode *node, const MapSvgShape *shape, void *use
     ++log->paths;
     return strcmp(node->id, "unit") == 0 && strcmp(node->parent->id, "Commune") == 0
         && strcmp(node->district, "Commune") == 0 && node->layer == MAP_SVG_DISTRICT
-        && strcmp(node->color, "#772266") == 0
+        && strcmp(node->source, "gbOpen") == 0
         && shape->ring_count == 2 && shape->rings[0].closed && !shape->rings[1].closed
         && shape->rings[0].count > 4
         && map_distance_squared(shape->points[0], (MapPoint){-160, -145}) < .00001;
@@ -91,8 +91,8 @@ int main(void)
     const char svg[] = "<svg viewBox='0 0 360 300' xmlns:inkscape='http://www.inkscape.org/namespaces/inkscape'>"
         "<defs><path d='ignored'/></defs>"
         "<g id='Union' data-map-kind='federal' data-map-layer='atlas-units' transform='translate(20,5)'>"
-        "<g><g id='Commune' data-map-kind='local' inkscape:label='测试公社' style='display:none'>"
-        "<path id='unit' data-map-layer='district' fill='#772266' "
+        "<g data-source='gbOpen'><g id='Commune' data-map-kind='local' inkscape:label='测试公社' style='display:none'>"
+        "<path id='unit' fill='none' "
         "d='M0 0 C1 5 3 5 4 0 s2 -3 4 0 q3 4 5 2 t4 2 A2 1 0 0 1 19 4 L0 4Z m0 5h2'/>"
         "</g></g><g data-map-layer='ignore'><path d='ignored'/></g></g>"
         "<g style='stroke:none; fill:none'><path d='M0 0H10V10Z'/>"
@@ -113,6 +113,13 @@ int main(void)
     if (!map_svg_read_document(styled, sizeof(styled) - 1, visit_paint, NULL, &visible_paths)
         || visible_paths != 2) {
         fputs("C document reader failed to honor inherited paint or skip invisible paths.\n", stderr);
+        return 1;
+    }
+    const uint32_t scheme = map_atlas_block_color("commune-west", 5);
+    if ((scheme >> 24) != 255 || scheme != map_atlas_block_color("commune-west", 5)
+        || scheme == map_atlas_block_color("commune-east", 5)
+        || scheme == map_atlas_block_color("commune-west", 3)) {
+        fputs("Expected a stable opaque color from the block ID and hierarchy depth.\n", stderr);
         return 1;
     }
     const MapBounds visible = {-1, -1, 5, 5};

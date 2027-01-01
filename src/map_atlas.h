@@ -49,6 +49,8 @@ typedef struct {
 
 typedef void (*MapAtlasDrawPath)(size_t feature, MapAtlasStyle style, void *user);
 
+uint32_t map_atlas_block_color(const char *id, unsigned depth);
+
 /* Paint order: base land, global borders, visible areas, hover, then selection. */
 void map_atlas_render(const MapAtlasFeature *features, size_t count, MapBounds viewport,
                       MapAtlasDrawPath draw, void *user);

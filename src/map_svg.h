@@ -31,7 +31,6 @@ typedef struct MapSvgNode {
     const char *reference;
     const char *source;
     MapSvgLayer layer;
-    const char *color;
 } MapSvgNode;
 
 typedef int (*MapSvgPathVisitor)(const MapSvgNode *node, const MapSvgShape *shape, void *user);

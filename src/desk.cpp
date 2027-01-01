@@ -1,6 +1,7 @@
 #include "desk.h"
 #include "campaign_view.h"
 #include "district_map.h"
+#include "map_atlas.h"
 #include "rules.h"
 #include "symbols.h"
 #include <cmath>
@@ -340,8 +341,10 @@ DistrictData readDistricts()
 
     const auto addArea = [&](const QString& id, const QString& name, DistrictMapArea::Kind kind, const QString& parent) {
         const auto boundary = data.boundaries.constFind(id);
-        if (boundary != data.boundaries.cend() && !boundary->outline.isEmpty())
-            data.mapAreas.append(DistrictMapArea{id, name, boundary->outline.boundingRect().center(), kind, parent});
+        if (boundary != data.boundaries.cend() && !boundary->outline.isEmpty()) {
+            const auto color = map_atlas_block_color(id.toUtf8().constData(), data.hierarchy.value(id).depth);
+            data.mapAreas.append(DistrictMapArea{id, name, boundary->outline.boundingRect().center(), kind, parent, color});
+        }
     };
     for (auto it = data.districts.cbegin(); it != data.districts.cend(); ++it) {
         const auto& row = it.value();
@@ -470,11 +473,11 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     map->setToolTip(QStringLiteral("滚轮缩放，拖动平移，点击区域内部或边界查看区划。"));
     mapLayout->addWidget(map, 1);
     const QStringList legends{
-        QStringLiteral("Wikimedia 世界区划 · 蓝：加盟州 · 青：海外属地"),
-        QStringLiteral("八色区域：理想国大区"),
-        QStringLiteral("理想国二级区划 · 深色：广域市 · 实线：省界"),
-        QStringLiteral("理想国省区 · 浅色为上级省市范围"),
-        QStringLiteral("理想国公社 · 浅色为上级区划范围"),
+        QStringLiteral("Wikimedia 世界区划 · 按联邦辖区着色"),
+        QStringLiteral("理想国大区"),
+        QStringLiteral("理想国二级区划 · 省与广域市"),
+        QStringLiteral("理想国省区 · 底图显示上级省市范围"),
+        QStringLiteral("理想国公社 · 底图显示上级区划范围"),
         QStringLiteral("现实行政区划参考")
     };
     const auto boundaryHelp = QStringLiteral(" · 细线：下级区划 · 紫色虚线：参考范围 · 金色高亮：当前选区");
@@ -591,7 +594,7 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
             if (boundary != boundaries.cend()) {
                 auto note = boundary->reference;
                 if (note.isEmpty())
-                    note = QStringLiteral("对照 Wikimedia 源图中的对应区划。");
+                    note = QStringLiteral("依据 SVG 中的区划路径。");
                 html += QStringLiteral("<p><b>地图范围</b> %1</p>").arg(note.toHtmlEscaped());
             }
             else if (!row.isEmpty() || id == federalDistrictsMap)

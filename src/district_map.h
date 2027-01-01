@@ -2,7 +2,6 @@
 
 #include "map_geometry.h"
 
-#include <QColor>
 #include <QMap>
 #include <QPainterPath>
 #include <QVector>
@@ -21,13 +20,13 @@ struct DistrictMapArea {
     QPointF center;
     Kind kind;
     QString parent;
+    quint32 color;
 };
 
 struct DistrictBoundary {
     QVector<MapPoint> points;
     QVector<MapRing> rings;
     QPainterPath outline;
-    QColor fill;
     QString reference;
     bool schematic = false;
 };
@@ -44,6 +43,7 @@ struct DistrictHierarchyEntry {
     QString parent;
     QString kind;
     QString name;
+    unsigned depth = 0;
 };
 
 class DistrictMap : public QWidget {
