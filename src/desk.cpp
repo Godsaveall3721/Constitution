@@ -354,6 +354,7 @@ DistrictData readDistricts()
     addArea(federalTerritoriesMap, QStringLiteral("联邦海外属地"), DistrictMapArea::Kind::FederalGroup, "Federal_Union");
     data.valid = data.valid && data.boundaries.contains(QStringLiteral("Federal_Union"))
         && data.boundaries.contains(federalMembersMap) && data.boundaries.contains(federalTerritoriesMap)
+        && data.boundaries.contains(federalDistrictsMap) && data.boundaries.contains(QStringLiteral("Federal_Rome_District"))
         && data.hierarchy.size() == data.districts.size() + 3;
     return data;
 }

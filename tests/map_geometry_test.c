@@ -31,6 +31,17 @@ static int visit_district(const char *id, const char *parent, const char *kind, 
     return strcmp(id, "Commune") == 0 && strcmp(parent, "Union") == 0 && strcmp(kind, "local") == 0;
 }
 
+static int visit_paint(const MapSvgNode *node, const MapSvgShape *shape, void *user)
+{
+    int *seen = user;
+    ++*seen;
+    if (shape->ring_count != 1)
+        return 0;
+    if (*seen == 1)
+        return strcmp(node->id, "outline") == 0 && node->layer == MAP_SVG_OUTLINE;
+    return strcmp(node->id, "visible") == 0 && node->layer == MAP_SVG_SUBDIVISION;
+}
+
 struct DrawLog {
     size_t count;
     size_t order[8];
@@ -75,12 +86,27 @@ int main(void)
         "<g id='country' data-map-country='EX' data-map-level='subdivision' data-map-areas='Region Province' "
         "transform='translate(20,5)'><path id='unit' data-map-district='Commune' "
         "d='M0 0 C1 5 3 5 4 0 s2 -3 4 0 q3 4 5 2 t4 2 A2 1 0 0 1 19 4 L0 4Z m0 5h2'/>"
-        "</g><metadata xmlns:fu='urn:test'><fu:district id='Union' kind='federal'>"
+        "</g><g style=' stroke: none; fill : none '>"
+        "<path id='duplicate' d='M0 0H10V10Z'/>"
+        "<path id='inherited' fill='inherit' stroke='inherit' d='M0 0H10V10Z'/>"
+        "</g><g display='none'><path d='ignored'/></g>"
+        "<metadata xmlns:fu='urn:test'><fu:district id='Union' kind='federal'>"
         "<fu:district id='Commune' kind='local'/></fu:district></metadata></svg>";
     struct SvgLog seen = {0, 0};
     if (!map_svg_read_document(svg, sizeof(svg) - 1, visit_svg, visit_district, &seen)
         || seen.paths != 1 || seen.districts != 2) {
         fputs("C document reader failed to load a transformed path or nested district.\n", stderr);
+        return 1;
+    }
+    const char styled[] = "<svg><g fill='none' stroke='none' data-map-level='subdivision'>"
+        "<path id='outline' style='stroke: blue' d='M0 0H3V3Z'/>"
+        "<path id='visible' style='fill: none; fill: red' d='M0 0H4V4Z'/>"
+        "<path id='hidden' fill='red' style='fill:none;stroke:none' d='M0 0H4V4Z'/>"
+        "</g></svg>";
+    int visible_paths = 0;
+    if (!map_svg_read_document(styled, sizeof(styled) - 1, visit_paint, NULL, &visible_paths)
+        || visible_paths != 2) {
+        fputs("C document reader failed to honor inherited paint or skip invisible paths.\n", stderr);
         return 1;
     }
     const MapBounds visible = {-1, -1, 5, 5};

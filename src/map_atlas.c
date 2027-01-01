@@ -18,6 +18,15 @@ static MapAtlasStyle base_style(const MapAtlasFeature *feature)
     return (MapAtlasStyle){feature->color, 0xc0586e78u, 0.65, 0};
 }
 
+MapAtlasStyle map_atlas_focus_style(MapAtlasFocus focus)
+{
+    if (focus == MAP_ATLAS_SELECTED)
+        return (MapAtlasStyle){0x35f0bd62u, 0xff9a610du, 1.7, 1};
+    if (focus == MAP_ATLAS_HOVERED)
+        return (MapAtlasStyle){0x269ab6deu, 0xff234b76u, 1.65, 0};
+    return (MapAtlasStyle){0};
+}
+
 void map_atlas_render(const MapAtlasFeature *features, size_t count, MapBounds viewport,
                       MapAtlasDrawPath draw, void *user)
 {
@@ -29,9 +38,7 @@ void map_atlas_render(const MapAtlasFeature *features, size_t count, MapBounds v
         }
     }
     for (MapAtlasFocus focus = MAP_ATLAS_HOVERED; focus <= MAP_ATLAS_SELECTED; ++focus) {
-        const MapAtlasStyle emphasis = focus == MAP_ATLAS_SELECTED
-            ? (MapAtlasStyle){0x35f0bd62u, 0xff9a610du, 1.7, 1}
-            : (MapAtlasStyle){0x269ab6deu, 0xff234b76u, 1.65, 0};
+        const MapAtlasStyle emphasis = map_atlas_focus_style(focus);
         for (size_t i = 0; i < count; ++i) {
             const MapAtlasFeature *feature = &features[i];
             if (feature->focus == focus && feature->visible && intersects(feature->bounds, viewport))

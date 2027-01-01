@@ -9,6 +9,9 @@
 #include <QWidget>
 
 #include <functional>
+#include <memory>
+
+class MapTileCache;
 
 struct DistrictMapArea {
     enum class Kind { FederalGroup, Member, FederalDistrict, Territory, Region, Province, City, Reference };
@@ -29,7 +32,7 @@ struct DistrictBoundary {
 };
 
 struct DistrictBasemapPart {
-    QPainterPath land;
+    QVector<QPainterPath> land;
     QPainterPath subdivisions;
     QPainterPath borders;
 };
@@ -48,6 +51,7 @@ public:
 
     DistrictMap(DistrictBasemap basemap, QMap<QString, DistrictBoundary> boundaries,
                 QVector<DistrictMapArea> areas, Select select);
+    ~DistrictMap() override;
     static Layer layerFor(DistrictMapArea::Kind kind);
     void setLayer(Layer layer);
     void setSelected(const QString& id);
@@ -65,6 +69,7 @@ protected:
     bool event(QEvent* event) override;
 
 private:
+    void rebuildTileScene();
     QRectF viewBounds() const;
     MapTransform mapTransform() const;
     bool onLayer(const DistrictMapArea& area) const;
@@ -86,6 +91,9 @@ private:
     QPoint press_;
     QPoint previous_;
     bool dragging_ = false;
+    bool tileSceneDirty_ = true;
+    const DistrictMapArea* active_ = nullptr;
+    std::unique_ptr<MapTileCache> tiles_;
 };
 
 bool readDistrictAtlas(DistrictBasemap& basemap, QMap<QString, DistrictBoundary>& boundaries,

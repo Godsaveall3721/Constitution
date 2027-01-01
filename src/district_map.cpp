@@ -1,6 +1,7 @@
 #include "district_map.h"
 #include "map_atlas.h"
 #include "map_svg.h"
+#include "map_tiles.h"
 
 #include <QApplication>
 #include <QFile>
@@ -67,9 +68,12 @@ int visitAtlas(const MapSvgNode* node, const MapSvgShape* shape, void* user)
         addPath(part.borders, *shape, false);
         return 1;
     }
-    addPath(part.land, *shape, true);
+    // Separate elements paint independently, including when two regions overlap.
+    QPainterPath land;
+    addPath(land, *shape, true);
     if (node->layer == MAP_SVG_SUBDIVISION)
-        addPath(part.subdivisions, *shape, true);
+        part.subdivisions.addPath(land);
+    part.land.append(std::move(land));
 
     const auto district = QString::fromUtf8(node->district);
     if (node->areas) {
@@ -96,11 +100,6 @@ int visitDistrict(const char* id, const char* parent, const char* kind, void* us
         return 0;
     hierarchy.insert(name, {QString::fromUtf8(parent), QString::fromUtf8(kind)});
     return 1;
-}
-
-MapBounds mapBounds(const QRectF& rect)
-{
-    return {rect.left(), rect.top(), rect.right(), rect.bottom()};
 }
 
 QRgb fillColor(const DistrictMapArea& area, const DistrictBoundary& boundary)
@@ -145,15 +144,19 @@ bool readDistrictAtlas(DistrictBasemap& basemap, QMap<QString, DistrictBoundary>
 
 DistrictMap::DistrictMap(DistrictBasemap basemap, QMap<QString, DistrictBoundary> boundaries,
                          QVector<DistrictMapArea> areas, Select select)
-    : basemap_(std::move(basemap)), boundaries_(std::move(boundaries)), areas_(std::move(areas)), select_(std::move(select))
+    : basemap_(std::move(basemap)), boundaries_(std::move(boundaries)), areas_(std::move(areas)),
+      select_(std::move(select)), tiles_(std::make_unique<MapTileCache>(*this))
 {
     setObjectName("districtMap");
+    setAttribute(Qt::WA_OpaquePaintEvent);
     setAccessibleName(QStringLiteral("行政区划地图"));
     setMinimumHeight(165);
     setCursor(Qt::OpenHandCursor);
     setMouseTracking(true);
     resetView();
 }
+
+DistrictMap::~DistrictMap() = default;
 
 DistrictMap::Layer DistrictMap::layerFor(DistrictMapArea::Kind kind)
 {
@@ -172,6 +175,7 @@ void DistrictMap::setLayer(Layer layer)
     if (layer_ == layer)
         return;
     layer_ = layer;
+    tileSceneDirty_ = true;
     resetView();
 }
 
@@ -185,6 +189,7 @@ void DistrictMap::resetView()
 {
     zoom_ = 1.0;
     center_ = viewBounds().center();
+    tileSceneDirty_ = tileSceneDirty_ || !referenceParent_.isEmpty();
     referenceParent_.clear();
     hovered_.clear();
     update();
@@ -204,6 +209,7 @@ void DistrictMap::moveCenter(const QPointF& point)
 
 void DistrictMap::setSelected(const QString& id)
 {
+    tileSceneDirty_ = tileSceneDirty_ || selected_ != id;
     selected_ = id;
     const auto transform = mapTransform();
     for (const auto& area : areas_) {
@@ -211,12 +217,14 @@ void DistrictMap::setSelected(const QString& id)
             continue;
         if (layer_ == Layer::Reference && referenceParent_ != area.parent) {
             referenceParent_ = area.parent;
+            tileSceneDirty_ = true;
             const auto parent = boundaries_.constFind(area.parent);
             if (parent != boundaries_.cend())
                 fitBounds(parent->outline.boundingRect());
             else
                 fitSelected();
-        } else if (area.kind == DistrictMapArea::Kind::FederalGroup) {
+        } else if (area.kind == DistrictMapArea::Kind::FederalGroup
+                   || area.kind == DistrictMapArea::Kind::FederalDistrict) {
             fitSelected();
         } else if (!QRectF(rect()).adjusted(20, 20, -20, -20)
                        .contains(pixelPoint(map_project(transform, coordinates(area.center))))) {
@@ -297,30 +305,16 @@ const DistrictMapArea* DistrictMap::boundaryAt(const QPointF& pixel) const
     return found ? found : nearEdge;
 }
 
-void DistrictMap::paintEvent(QPaintEvent*)
+void DistrictMap::rebuildTileScene()
 {
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(rect(), QColor("#e1edf4"));
-    const auto map = mapTransform();
-    const QTransform transform(map.scale, 0, 0, map.scale, map.offset_x, map.offset_y);
-    const auto topLeft = pixelPoint(map_unproject(map, {0, 0}));
-    const auto bottomRight = pixelPoint(map_unproject(map, {double(width()), double(height())}));
-    const auto viewport = mapBounds(QRectF(topLeft, bottomRight));
-    QVector<MapAtlasFeature> features;
-    QVector<const QPainterPath*> outlines;
-    const auto add = [&](const QPainterPath& path, MapAtlasRole role, MapAtlasFocus focus, QRgb tint, bool schematic) {
-        if (path.isEmpty())
-            return;
-        features.append(MapAtlasFeature{mapBounds(path.boundingRect()), role, focus, tint, 1, schematic});
-        outlines.append(&path);
-    };
+    MapTileScene scene;
     for (auto it = basemap_.cbegin(); it != basemap_.cend(); ++it) {
-        add(it->land, MAP_ATLAS_LAND, MAP_ATLAS_NORMAL, 0, false);
-        add(it->borders, MAP_ATLAS_COUNTRY_LINES, MAP_ATLAS_NORMAL, 0, false);
-        add(it->subdivisions, MAP_ATLAS_ADMIN1_LINES, MAP_ATLAS_NORMAL, 0, false);
+        for (const auto& land : it->land)
+            scene.add(land, MAP_ATLAS_LAND, MAP_ATLAS_NORMAL);
+        scene.add(it->borders, MAP_ATLAS_COUNTRY_LINES, MAP_ATLAS_NORMAL);
+        scene.add(it->subdivisions, MAP_ATLAS_ADMIN1_LINES, MAP_ATLAS_NORMAL);
     }
-    const DistrictMapArea* active = nullptr;
+    active_ = nullptr;
     for (const auto& area : areas_) {
         if (!onLayer(area))
             continue;
@@ -328,43 +322,42 @@ void DistrictMap::paintEvent(QPaintEvent*)
         if (boundary == boundaries_.cend())
             continue;
         const bool selected = area.id == selected_;
-        const bool hovered = area.id == hovered_;
         const auto role = area.kind == DistrictMapArea::Kind::FederalGroup ? MAP_ATLAS_AGGREGATE : MAP_ATLAS_DISTRICT;
         if (role == MAP_ATLAS_AGGREGATE && !selected)
             continue;
-        const auto focus = selected ? MAP_ATLAS_SELECTED : (hovered ? MAP_ATLAS_HOVERED : MAP_ATLAS_NORMAL);
-        add(boundary->outline, role, focus, fillColor(area, *boundary), !boundary->reference.isEmpty());
+        scene.add(boundary->outline, role, selected ? MAP_ATLAS_SELECTED : MAP_ATLAS_NORMAL,
+                  fillColor(area, *boundary), !boundary->reference.isEmpty());
         if (selected)
-            active = &area;
+            active_ = &area;
+    }
+    tiles_->setScene(std::move(scene));
+    tileSceneDirty_ = false;
+}
+
+void DistrictMap::paintEvent(QPaintEvent*)
+{
+    if (tileSceneDirty_)
+        rebuildTileScene();
+
+    QPainter painter(this);
+    const auto map = mapTransform();
+    tiles_->paint(painter, rect(), map, devicePixelRatioF());
+
+    painter.setRenderHint(QPainter::Antialiasing);
+    if (!dragging_ && !hovered_.isEmpty() && hovered_ != selected_) {
+        const auto boundary = boundaries_.constFind(hovered_);
+        if (boundary != boundaries_.cend()) {
+            painter.setWorldTransform(QTransform(map.scale, 0, 0, map.scale, map.offset_x, map.offset_y));
+            paintAtlasPath(painter, boundary->outline, map_atlas_focus_style(MAP_ATLAS_HOVERED));
+            painter.resetTransform();
+        }
     }
 
-    struct PaintContext {
-        QPainter* painter;
-        const QVector<const QPainterPath*>* paths;
-    } context{&painter, &outlines};
-    painter.setWorldTransform(transform);
-    map_atlas_render(features.constData(), static_cast<size_t>(features.size()), viewport,
-        [](size_t index, MapAtlasStyle style, void* user) {
-            auto& context = *static_cast<PaintContext*>(user);
-            if (style.stroke_width > 0) {
-                QPen pen(QColor::fromRgba(style.stroke), style.stroke_width,
-                         style.dashed ? Qt::DashLine : Qt::SolidLine);
-                pen.setCosmetic(true);
-                pen.setJoinStyle(Qt::RoundJoin);
-                context.painter->setPen(pen);
-            } else {
-                context.painter->setPen(Qt::NoPen);
-            }
-            context.painter->setBrush(style.fill ? QBrush(QColor::fromRgba(style.fill)) : QBrush(Qt::NoBrush));
-            context.painter->drawPath(*context.paths->at(static_cast<int>(index)));
-        }, &context);
-    painter.resetTransform();
-
-    if (active) {
-        const auto position = pixelPoint(map_project(map, coordinates(active->center)));
+    if (active_) {
+        const auto position = pixelPoint(map_project(map, coordinates(active_->center)));
         if (QRectF(rect()).contains(position)) {
             const auto metrics = painter.fontMetrics();
-            const int labelWidth = qMin(metrics.horizontalAdvance(active->name) + 14, qMax(1, width() - 8));
+            const int labelWidth = qMin(metrics.horizontalAdvance(active_->name) + 14, qMax(1, width() - 8));
             const int labelHeight = metrics.height() + 6;
             const double labelX = position.x() + labelWidth + 12 <= width() - 4
                 ? position.x() + 12 : position.x() - 12 - labelWidth;
@@ -377,7 +370,7 @@ void DistrictMap::paintEvent(QPaintEvent*)
             painter.drawRoundedRect(box, 4, 4);
             painter.setPen(QColor("#182b3d"));
             painter.drawText(box.adjusted(7, 0, -7, 0), Qt::AlignVCenter,
-                             metrics.elidedText(active->name, Qt::ElideRight, qMax(0, labelWidth - 14)));
+                             metrics.elidedText(active_->name, Qt::ElideRight, qMax(0, labelWidth - 14)));
         }
     }
     painter.setPen(QColor("#a8b8c2"));
@@ -391,6 +384,10 @@ void DistrictMap::mousePressEvent(QMouseEvent* event)
         return QWidget::mousePressEvent(event);
     press_ = previous_ = event->pos();
     dragging_ = false;
+    if (!hovered_.isEmpty()) {
+        hovered_.clear();
+        update();
+    }
     event->accept();
 }
 

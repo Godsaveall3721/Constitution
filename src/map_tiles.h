@@ -1,0 +1,60 @@
+#pragma once
+
+#include "map_atlas.h"
+
+#include <QImage>
+#include <QMap>
+#include <QPainterPath>
+#include <QSet>
+#include <QThreadPool>
+#include <QVector>
+
+#include <atomic>
+#include <memory>
+
+class QPainter;
+class QWidget;
+
+struct MapTileScene {
+    QVector<MapAtlasFeature> features;
+    QVector<QPainterPath> paths;
+
+    void add(const QPainterPath& path, MapAtlasRole role, MapAtlasFocus focus,
+             QRgb tint = 0, bool reference = false);
+};
+
+void paintAtlasPath(QPainter& painter, const QPainterPath& path, MapAtlasStyle style);
+
+// The widget composites images. Pool workers rasterize independent images from the same scene.
+class MapTileCache {
+public:
+    explicit MapTileCache(QWidget& widget);
+    ~MapTileCache();
+
+    void setScene(MapTileScene scene);
+    void paint(QPainter& painter, const QRect& rect, MapTransform view, qreal pixelRatio);
+
+private:
+    using Tile = QPair<int, int>;
+
+    struct Grid {
+        double scale = 0;
+        qreal pixelRatio = 1;
+        QMap<Tile, QImage> images;
+        bool complete = false;
+    };
+
+    void advanceGrid(double scale, qreal pixelRatio);
+    void request(Tile tile);
+    static void drawGrid(QPainter& painter, const QRect& rect, MapTransform view, const Grid& grid);
+    static QImage rasterize(const MapTileScene& scene, Tile tile, double scale, qreal pixelRatio,
+                            const std::atomic_bool& obsolete);
+
+    QWidget& widget_;
+    QThreadPool workers_;
+    std::shared_ptr<const MapTileScene> scene_;
+    std::shared_ptr<std::atomic_bool> obsolete_;
+    Grid current_;
+    Grid preview_;
+    QSet<Tile> pending_;
+};

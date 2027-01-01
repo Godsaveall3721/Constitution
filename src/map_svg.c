@@ -330,12 +330,20 @@ static int read_transform(const char *cursor, Affine *output)
     return 1;
 }
 
+typedef enum {
+    PAINT_UNSPECIFIED,
+    PAINT_NONE,
+    PAINT_VISIBLE
+} SvgPaint;
+
 typedef struct SvgFrame {
     struct SvgFrame *parent;
     MapSvgNode node;
     Affine matrix;
     int hidden;
     int legal_district;
+    SvgPaint fill;
+    SvgPaint stroke;
     char strings[];
 } SvgFrame;
 
@@ -365,6 +373,47 @@ static const char *copy_attribute(const char *value, char **storage)
     memcpy(start, value, size);
     *storage += size;
     return start;
+}
+
+static const char *skip_css_space(const char *p)
+{
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
+        ++p;
+    return p;
+}
+
+static int css_token(const char *first, const char *last, const char *value)
+{
+    const size_t length = strlen(value);
+    first = skip_css_space(first);
+    return last >= first && (size_t)(last - first) >= length
+        && !memcmp(first, value, length) && skip_css_space(first + length) == last;
+}
+
+static int property_matches(const char **attrs, const char *style, const char *name, const char *expected)
+{
+    const char *value = attribute(attrs, name, NULL);
+    int result = value ? css_token(value, value + strlen(value), expected) : -1;
+    for (const char *declaration = style; *declaration;) {
+        const char *end = strchr(declaration, ';');
+        if (!end)
+            end = declaration + strlen(declaration);
+        const char *colon = memchr(declaration, ':', (size_t)(end - declaration));
+        if (colon && css_token(declaration, colon, name)) {
+            const char *important = memchr(colon + 1, '!', (size_t)(end - colon - 1));
+            result = css_token(colon + 1, important ? important : end, expected);
+        }
+        declaration = *end ? end + 1 : end;
+    }
+    return result;
+}
+
+static SvgPaint read_paint(const char **attrs, const char *style, const char *name, SvgPaint inherited)
+{
+    const int none = property_matches(attrs, style, name, "none");
+    if (none < 0 || property_matches(attrs, style, name, "inherit") > 0)
+        return inherited;
+    return none ? PAINT_NONE : PAINT_VISIBLE;
 }
 
 static int outline_class(const char *value)
@@ -403,7 +452,10 @@ static void start_element(void *user, const char *name, const char **attrs)
     const char *style = attribute(attrs, "style", "");
     const char *layer = attribute(attrs, "data-map-layer", "");
     frame->hidden = (parent && parent->hidden) || !strcmp(name, "defs")
-        || !strcmp(id, "ocean") || strstr(style, "display:none") || !strcmp(layer, "ignore");
+        || !strcmp(id, "ocean") || property_matches(attrs, style, "display", "none") > 0
+        || !strcmp(layer, "ignore");
+    frame->fill = read_paint(attrs, style, "fill", parent ? parent->fill : PAINT_UNSPECIFIED);
+    frame->stroke = read_paint(attrs, style, "stroke", parent ? parent->stroke : PAINT_UNSPECIFIED);
     frame->matrix = parent ? parent->matrix : (Affine){1, 0, 0, 1, 0, 0};
     char *storage = frame->strings;
     frame->node.parent = parent ? &parent->node : NULL;
@@ -442,7 +494,11 @@ static void start_element(void *user, const char *name, const char **attrs)
     if ((!polygon && strcmp(name, "path")) || !path || !*path)
         return;
     const char *svg_class = attribute(attrs, "class", "");
-    if (!strcmp(layer, "outline") || (!*layer && outline_class(svg_class)))
+    const int outline = frame->fill == PAINT_NONE
+        || (frame->fill != PAINT_VISIBLE && outline_class(svg_class));
+    if (outline && frame->stroke == PAINT_NONE)
+        return;
+    if (!strcmp(layer, "outline") || (!*layer && outline))
         frame->node.layer = MAP_SVG_OUTLINE;
     else if (!strcmp(layer, "subdivision"))
         frame->node.layer = MAP_SVG_SUBDIVISION;

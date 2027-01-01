@@ -49,6 +49,8 @@ typedef void (*MapAtlasDrawPath)(size_t feature, MapAtlasStyle style, void *user
 void map_atlas_render(const MapAtlasFeature *features, size_t count, MapBounds viewport,
                       MapAtlasDrawPath draw, void *user);
 
+MapAtlasStyle map_atlas_focus_style(MapAtlasFocus focus);
+
 double map_atlas_edge_distance(const MapPoint *points, const MapRing *rings, size_t count,
                                MapPoint query, double maximum_squared);
 

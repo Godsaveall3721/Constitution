@@ -59,7 +59,7 @@ if(CONSTITUTION_BUILD_GUI)
     string(APPEND resources "</qresource></RCC>\n")
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/constitution_data.qrc" CONTENT "${resources}" @ONLY)
 
-    add_executable(Constitution src/main.cpp src/desk.cpp src/campaign_view.cpp src/symbols.cpp src/district_map.cpp
+    add_executable(Constitution src/main.cpp src/desk.cpp src/campaign_view.cpp src/symbols.cpp src/district_map.cpp src/map_tiles.cpp
         "${CMAKE_CURRENT_BINARY_DIR}/constitution_data.qrc")
     target_link_libraries(Constitution PRIVATE Qt${QT_VERSION_MAJOR}::Widgets constitution_rules constitution_map_geometry)
     if(BUILD_TESTING)
