@@ -44,9 +44,13 @@ int main()
           && federation.forecastFederalDelegation(1) == apportion(generated.front(), 65),
           "registered state elections use the supplied forecasts");
     Campaign legacyV4(chambers);
-    auto v4 = federation.encode();
-    v4[0] = '4';
-    check(legacyV4.decode(v4) && legacyV4.encode() == federation.encode(), "v4 save keeps seats and dates");
+    auto previousSave = federation.encode();
+    for (int field = 0; field < 7; ++field)
+        previousSave.erase(previousSave.find_last_of(' '));
+    previousSave[0] = '4';
+    check(legacyV4.decode(previousSave) && legacyV4.encode() == federation.encode(), "v4 save keeps seats and dates");
+    previousSave[0] = '5';
+    check(legacyV4.decode(previousSave) && legacyV4.elapsedDay() == 0, "v5 opens at the first day of the saved month");
     check(federation.forecastFederalDelegation(0)[socialistParty] == 0, "Republic contributes no Socialist federal delegates");
     check(federation.election.house[socialistParty] == 0 && federation.senate()[socialistParty] == 0,
           "Republic two-chamber admission rule");
@@ -124,7 +128,7 @@ int main()
         previous << " 12 13 4 21";
     previous << " 24 28 6 38 20 16 12 8";
     Campaign migrated(chambers);
-    check(migrated.decode(previous.str()) && migrated.encode().front() == '5', "v2 party and quota migration");
+    check(migrated.decode(previous.str()) && migrated.elapsedDay() % daysPerMonth == 0, "v2 party and quota migration");
     check(migrated.month == 6 && migrated.player == 1 && migrated.president == 0 && migrated.premier == 1,
           "migration preserves timeline and maps officeholders");
     check(migrated.coalition == 3 && total(migrated.election.house) == newHouseSize
@@ -157,4 +161,31 @@ int main()
           "early state election changes the state chamber and preserves federal members");
     check(direct.houseDue == 48 && !direct.termReferendumHeld && direct.nextMode == Mode::Direct, "early election preserves dates and presidential mode");
     check(direct.previewPresident(60, 0).valid && direct.electPresident(60, 0) == Result::Done, "direct election and runoff");
+
+    Campaign clock(chambers, Scenario::Direct);
+    check(clock.advanceTo(12) == Result::PendingEvent, "a date jump cannot bypass the opening election");
+    check(clock.politicalAction(true, PoliticalAction::Hearing) == Result::PendingEvent,
+          "committee work needs a seated chamber");
+    check(clock.electHouse(55) == Result::Done && clock.electOtherHouses() == Result::Done
+          && clock.renewCongress() == Result::Done, "calendar test completes the opening election");
+    const auto before = clock.previewPresident(50, 0).first;
+    check(clock.politicalAction(false, PoliticalAction::Hearing) == Result::Done
+          && clock.politicalAction(false, PoliticalAction::Address) == Result::Done
+          && clock.agenda(false).approval == 57, "a hearing and policy address build shared support");
+    check(clock.politicalAction(false, PoliticalAction::Consult) == Result::Locked,
+          "each institution responds to an issue once per month");
+    check(clock.politicalAction(true, PoliticalAction::Consult) == Result::Done
+          && clock.politicalAction(true, PoliticalAction::Negotiate) == Result::Done && clock.mandate == 2,
+          "joint negotiations earn campaigning influence");
+    check(clock.previewPresident(50, 0).first[0] > before[0], "approval affects the direct election forecast");
+    check(clock.advanceTo(16) == Result::Done && clock.month == 0 && clock.elapsedDay() == 16,
+          "calendar advances within a month");
+    Campaign continued(chambers);
+    check(continued.decode(clock.encode()) && continued.encode() == clock.encode()
+          && continued.agenda(false).president == PoliticalAction::Address, "date and activities survive a save");
+    check(clock.advanceTo(30) == Result::Done && clock.agenda(false).approval == 56
+          && clock.agenda(false).president == PoliticalAction::None, "monthly agenda changes and approval fades");
+    check(clock.advanceTo(9999) == Result::Done && clock.elapsedDay() == 360
+          && clock.advanceTo(361) == Result::PendingEvent, "a jump stops on the exact day a presidential election is due");
+
 }

@@ -112,16 +112,44 @@ MapGlobeProjection map_globe_projection(MapPoint center)
     return {center.x, std::sin(latitude), std::cos(latitude)};
 }
 
-int map_globe_project(MapGlobeProjection globe, MapPoint geographic, MapPoint *disc)
+MapGlobeDirection map_globe_direction(MapGlobeProjection globe, MapPoint geographic)
 {
     const double longitude = (geographic.x - globe.longitude) * radians;
     const double latitude = geographic.y * radians;
     const double north = std::sin(latitude);
     const double equator = std::cos(latitude);
     const double forward = std::cos(longitude) * equator;
-    if (north * globe.sin_latitude + forward * globe.cos_latitude < 0)
+    return {std::sin(longitude) * equator,
+            forward * globe.sin_latitude - north * globe.cos_latitude,
+            north * globe.sin_latitude + forward * globe.cos_latitude};
+}
+
+MapPoint map_solar_position(double elapsed_days, double days_per_year)
+{
+    const double fraction = elapsed_days - std::floor(elapsed_days);
+    const double season = std::fmod(elapsed_days, days_per_year);
+    // Use the overview's initial daylight position as the date boundary.
+    return {std::remainder(-42 - fraction * 360, 360),
+            23.44 * std::sin((season - 80) * (360 / days_per_year) * radians)};
+}
+
+int map_solar_project(MapGlobeDirection sun, MapPoint *disc)
+{
+    // Keep the observer inside the sun's orbit. A sun directly in front of
+    // Earth's near hemisphere goes past the observer, outside the camera view.
+    const double distance = 1 - 1.18 * sun.depth;
+    if (distance <= 0.001)
         return 0;
-    *disc = {std::sin(longitude) * equator, forward * globe.sin_latitude - north * globe.cos_latitude};
+    *disc = {1.37 * sun.x / distance, 1.37 * sun.y / distance};
+    return 1;
+}
+
+int map_globe_project(MapGlobeProjection globe, MapPoint geographic, MapPoint *disc)
+{
+    const auto direction = map_globe_direction(globe, geographic);
+    if (direction.depth < 0)
+        return 0;
+    *disc = {direction.x, direction.y};
     return 1;
 }
 

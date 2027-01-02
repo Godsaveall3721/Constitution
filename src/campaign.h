@@ -9,6 +9,9 @@ constexpr int partyCount = 3;
 constexpr int regionCount = 8;
 constexpr int otherStateCount = 8;
 constexpr int candidateCount = 15;
+constexpr int daysPerMonth = 30;
+constexpr int lastCampaignMonth = 1000000;
+constexpr int lastCampaignDay = (lastCampaignMonth + 1) * daysPerMonth - 1;
 using Parties = std::array<int, partyCount>;
 using Regions = std::array<int, regionCount>;
 using OtherStates = std::array<int, otherStateCount>;
@@ -34,6 +37,13 @@ enum class SenateChoice { Pending, HouseOnly, Joint };
 enum class Result { Done, TooSoon, PendingEvent, NoPoints, NoMajority, Invalid, Locked };
 enum class BillKind { Ordinary, IdenticalText, Budget };
 enum class BillStatus { HouseRejected, SenateRejected, Reconsideration, Passed };
+enum class PoliticalAction { None, Address, Consult, Hearing, Negotiate };
+
+struct PoliticalAgenda {
+    int approval = 50;
+    PoliticalAction president = PoliticalAction::None;
+    PoliticalAction parliament = PoliticalAction::None;
+};
 
 struct Election {
     Parties votes{};
@@ -92,7 +102,12 @@ public:
     Parties federalHouse{};
     Parties indirectSenate{};
 
+    int elapsedDay() const { return month * daysPerMonth + dayInMonth_; }
+    int nextElectionDay() const;
     Result advance();
+    Result advanceTo(int day);
+    const PoliticalAgenda& agenda(bool federal) const { return agendas_[federal]; }
+    Result politicalAction(bool federal, PoliticalAction action);
     Result campaignIn(int region);
     Election forecastHouse() const;
     int districtHouseSeats(int region) const;
@@ -122,6 +137,8 @@ private:
     std::array<Parties, otherStateCount> electedOtherHouses_{};
     std::array<Parties, otherStateCount> federalOtherHouses_{};
     Regions regionalEffort_{};
+    int dayInMonth_ = 0;
+    std::array<PoliticalAgenda, 2> agendas_{};
     int enactedKinds_ = 0;
     bool federalCredit_ = false;
 };

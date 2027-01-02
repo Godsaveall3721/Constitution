@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace law {
@@ -27,6 +28,8 @@ class FederalBill {
 public:
     explicit FederalBill(BillKind kind) : kind_(kind) {}
 
+    static std::optional<FederalBill> restore(BillKind kind, Stage stage, int lastDay);
+    BillKind kind() const { return kind_; }
     Stage stage() const { return stage_; }
     int lastDay() const { return lastDay_; }
     int deadline() const;

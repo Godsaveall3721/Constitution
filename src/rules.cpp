@@ -38,6 +38,18 @@ bool passes(int yes, int total, Threshold threshold)
     return Vote{yes, total}.reaches(threshold);
 }
 
+std::optional<FederalBill> FederalBill::restore(BillKind kind, Stage stage, int lastDay)
+{
+    if ((kind != BillKind::FederalExclusive && kind != BillKind::CouncilConsent)
+        || stage < Stage::Congress || stage > Stage::Closed || lastDay < 0 || lastDay > 1000000
+        || (stage == Stage::Congress && lastDay != 0)
+        || (stage == Stage::CongressOverride && kind != BillKind::FederalExclusive))
+        return std::nullopt;
+    FederalBill bill(kind);
+    bill.advance(stage, lastDay);
+    return bill;
+}
+
 Error FederalBill::checkDay(int day) const
 {
     return day < lastDay_ || day > 1000000 ? Error::InvalidDay : Error::None;

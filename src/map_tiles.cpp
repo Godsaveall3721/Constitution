@@ -2,6 +2,8 @@
 
 #include <QMetaObject>
 #include <QPainter>
+#include <QPainterPathStroker>
+#include <QPolygonF>
 #include <QRunnable>
 #include <QThread>
 #include <QWidget>
@@ -194,14 +196,42 @@ QImage MapTileCache::rasterize(const MapTileScene& scene, Tile tile, double scal
     return image;
 }
 
+static void paintGlobeBorders(QPainter& painter, const QPainterPath& outline, MapAtlasStyle style,
+                              bool outsideSmallIslands = false)
+{
+    QPainterPath coast;
+    QPainterPath smallIslands;
+    const double smallIslandSpan = 12.0 / painter.transform().m11();
+    for (const auto& contour : outline.toSubpathPolygons()) {
+        const auto bounds = contour.boundingRect();
+        const bool closed = contour.isClosed();
+        auto& target = closed && qMin(bounds.width(), bounds.height()) < smallIslandSpan ? smallIslands : coast;
+        target.addPolygon(contour);
+        if (closed)
+            target.closeSubpath();
+    }
+    paintAtlasPath(painter, coast, style);
+    // A full-strength outline can cover the fill of a small island in the atlas texture.
+    style.stroke_width = qMin(0.6, style.stroke_width);
+    if (!outsideSmallIslands) {
+        paintAtlasPath(painter, smallIslands, style);
+    } else if (!smallIslands.isEmpty()) {
+        QPainterPathStroker pen;
+        pen.setWidth(2 * style.stroke_width / painter.transform().m11());
+        pen.setJoinStyle(Qt::RoundJoin);
+        painter.fillPath(pen.createStroke(smallIslands).subtracted(smallIslands), QColor::fromRgba(style.stroke));
+    }
+}
+
 void paintAtlasScene(QPainter& painter, const MapTileScene& scene, MapBounds viewport,
-                     const std::atomic_bool& obsolete)
+                     const std::atomic_bool& obsolete, double strokeScale)
 {
     struct Context {
         QPainter& painter;
         const MapTileScene& scene;
         const std::atomic_bool& obsolete;
-    } context{painter, scene, obsolete};
+        double strokeScale;
+    } context{painter, scene, obsolete, strokeScale};
     map_atlas_render(scene.features.constData(), static_cast<size_t>(scene.features.size()), viewport,
         [](size_t index, MapAtlasStyle style, void* data) {
             const auto& context = *static_cast<Context*>(data);
@@ -218,6 +248,18 @@ void paintAtlasScene(QPainter& painter, const MapTileScene& scene, MapBounds vie
             detach(path);
             if (style.stroke_width > 0 && exterior)
                 detach(*exterior);
+            style.stroke_width *= context.strokeScale;
+            const auto role = context.scene.features.at(static_cast<int>(index)).role;
+            if (context.strokeScale > 1 && role == MAP_ATLAS_COUNTRY_LINES) {
+                style.stroke = 0xff637a86u;
+                paintGlobeBorders(context.painter, path, style, true);
+                return;
+            }
+            if (context.strokeScale > 1 && exterior
+                && (role == MAP_ATLAS_CHILD_LINES || role == MAP_ATLAS_SOVEREIGN_LINES)) {
+                paintGlobeBorders(context.painter, *exterior, style);
+                return;
+            }
             paintAtlasPath(context.painter, path, style, exterior);
         }, &context);
 }

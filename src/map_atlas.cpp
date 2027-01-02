@@ -35,7 +35,7 @@ static MapAtlasStyle base_style(const MapAtlasFeature *feature)
     if (feature->role == MAP_ATLAS_ADMIN1_LINES)
         return MapAtlasStyle{0, 0xa5aab6b9u, 0.48, 0};
     if (feature->role == MAP_ATLAS_COUNTRY_LINES)
-        return MapAtlasStyle{0, 0xffa4b1b5u, 0.65, 0};
+        return MapAtlasStyle{0, 0xff869ba5u, 0.85, 0};
     if (feature->role == MAP_ATLAS_OVERVIEW)
         return MapAtlasStyle{feature->color, 0, 0, 0};
     if (feature->role == MAP_ATLAS_CHILD_LINES)

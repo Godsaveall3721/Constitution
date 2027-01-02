@@ -172,6 +172,14 @@ QPainterPath exteriorBoundary(const QPainterPath& land)
     return exterior;
 }
 
+QPainterPath landCoverage(const QVector<QPainterPath>& parts, int begin, int end)
+{
+    if (end - begin == 1)
+        return parts.at(begin);
+    const int middle = begin + (end - begin) / 2;
+    return landCoverage(parts, begin, middle).united(landCoverage(parts, middle, end));
+}
+
 void collectParentBoundaries(AtlasReader& atlas)
 {
     auto& boundaries = *atlas.districts;
@@ -228,6 +236,10 @@ bool readDistrictAtlas(DistrictBasemap& basemap, QMap<QString, DistrictBoundary>
     if (!map_svg_read_document(contents.constData(), static_cast<size_t>(contents.size()),
                                visitAtlas, visitDistrict, &reader))
         return false;
+    for (auto& part : basemap) {
+        if (!part.land.isEmpty())
+            part.borders.addPath(exteriorBoundary(landCoverage(part.land, 0, part.land.size())));
+    }
     collectParentBoundaries(reader);
     return !basemap.isEmpty() && boundaries.contains(QStringLiteral("The_Republic_State"));
 }
@@ -243,6 +255,18 @@ DistrictMap::DistrictMap(DistrictBasemap basemap, QMap<QString, DistrictBoundary
     setMinimumHeight(165);
     setCursor(Qt::OpenHandCursor);
     setMouseTracking(true);
+    globeTimer_.setTimerType(Qt::PreciseTimer);
+    connect(&globeTimer_, &QTimer::timeout, this, [this] {
+        if (!globe_ || campaignMillisecondsPerDay_ <= 0)
+            return;
+        const double elapsed = qMin(0.10, globeFrameTime_.restart() / 1000.0);
+        const double targetContrast = qBound(0.24, campaignMillisecondsPerDay_ / 4200.0, 1.0);
+        daylightContrast_ += (targetContrast - daylightContrast_) * -std::expm1(-elapsed / 0.35);
+        if (!dragging_ && layer_ == Layer::Federal
+            && (!lastMapInteraction_.isValid() || lastMapInteraction_.elapsed() > 2200))
+            globe_->spin(elapsed * qMin(12.0, 36000.0 / campaignMillisecondsPerDay_));
+        updateMap();
+    });
     for (int i = 0; i < areas_.size(); ++i)
         areaIndex_.insert(areas_[i].id, i);
     resetView();
@@ -268,27 +292,88 @@ DistrictMap::Layer DistrictMap::layerFor(DistrictMapArea::Kind kind)
 
 void DistrictMap::setLayer(Layer layer)
 {
-    if (layer_ == layer)
+    if (layer_ == layer && scope_.isEmpty())
         return;
+    const auto previousBounds = viewBounds();
+    const bool wasScoped = !scope_.isEmpty();
     layer_ = layer;
-    scope_ = scopeFor(selected_);
+    scope_.clear();
     tileSceneDirty_ = true;
-    if (globe_ && scope_.isEmpty())
-        update();
-    else
+    hovered_.clear();
+    if (wasScoped || (!globe_ && previousBounds != viewBounds()))
         resetView();
+    else
+        updateMap();
 }
 
 void DistrictMap::setGlobeEnabled(bool enabled)
 {
     if (enabled == bool(globe_))
         return;
-    if (enabled)
+    if (enabled) {
         globe_ = std::make_unique<MapGlobe>(*this);
-    else
+        globe_->enableAcceleration([this](QPainter& painter, MapGlobeSurface* gpu) {
+            paintMap(painter, gpu);
+        });
+    } else {
         globe_.reset();
+    }
     tileSceneDirty_ = true;
     resetView();
+    updateGlobePlayback();
+}
+
+void DistrictMap::setCampaignClock(int day, double fraction, int millisecondsPerDay)
+{
+    const bool changed = day != campaignDay_ || fraction != campaignDayFraction_
+        || millisecondsPerDay != campaignMillisecondsPerDay_;
+    campaignDay_ = day;
+    campaignDayFraction_ = fraction;
+    campaignMillisecondsPerDay_ = millisecondsPerDay;
+    campaignClockSync_.start();
+    if (globe_ && changed)
+        updateMap();
+    updateGlobePlayback();
+}
+
+void DistrictMap::updateGlobePlayback()
+{
+    if (globe_ && isVisible() && campaignMillisecondsPerDay_ > 0) {
+        const int interval = globe_->usesAcceleratedSurface() ? 16 : 50;
+        if (!globeTimer_.isActive() || globeTimer_.interval() != interval) {
+            globeFrameTime_.start();
+            globeTimer_.start(interval);
+        }
+    } else {
+        globeTimer_.stop();
+    }
+}
+
+void DistrictMap::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    updateGlobePlayback();
+}
+
+void DistrictMap::hideEvent(QHideEvent* event)
+{
+    globeTimer_.stop();
+    QWidget::hideEvent(event);
+}
+
+void DistrictMap::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (globe_)
+        globe_->resizeSurface();
+}
+
+void DistrictMap::updateMap()
+{
+    if (globe_)
+        globe_->update();
+    else
+        update();
 }
 
 QRectF DistrictMap::viewBounds() const
@@ -310,7 +395,7 @@ void DistrictMap::resetView()
     if (scope != boundaries_.cend())
         fitBounds(scope->outline.boundingRect());
     else
-        update();
+        updateMap();
 }
 
 MapTransform DistrictMap::mapTransform() const
@@ -332,7 +417,7 @@ void DistrictMap::moveCenter(const QPointF& point)
         globe_->centerOn(coordinates(point));
     else
         center_ = QPointF(qBound(-180.0, point.x(), 180.0), qBound(-90.0, point.y(), 90.0));
-    update();
+    updateMap();
 }
 
 void DistrictMap::setSelected(const QString& id)
@@ -343,13 +428,12 @@ void DistrictMap::setSelected(const QString& id)
     if (selected != areaIndex_.cend()) {
         const auto& area = areas_[selected.value()];
         if (layerFor(area.kind) == layer_) {
-            const auto scope = scopeFor(id);
-            if (scope_ != scope) {
-                scope_ = scope;
+            if (!scope_.isEmpty() && !within(id, scope_)) {
+                scope_.clear();
                 tileSceneDirty_ = true;
-                resetView();
-            } else if (area.kind == DistrictMapArea::Kind::FederalGroup
-                       || area.kind == DistrictMapArea::Kind::FederalDistrict) {
+            }
+            if (area.kind == DistrictMapArea::Kind::FederalGroup
+                || area.kind == DistrictMapArea::Kind::FederalDistrict) {
                 fitSelected();
             } else {
                 const auto position = viewPosition(area.center);
@@ -358,7 +442,7 @@ void DistrictMap::setSelected(const QString& id)
             }
         }
     }
-    update();
+    updateMap();
 }
 
 void DistrictMap::showChildren(const QString& id, Layer layer)
@@ -367,28 +451,6 @@ void DistrictMap::showChildren(const QString& id, Layer layer)
     scope_ = id;
     tileSceneDirty_ = true;
     resetView();
-}
-
-QString DistrictMap::scopeFor(const QString& id) const
-{
-    using Kind = DistrictMapArea::Kind;
-    if (layer_ == Layer::Federal || layer_ == Layer::Regions)
-        return {};
-
-    for (auto it = areaIndex_.constFind(id); it != areaIndex_.cend();
-         it = areaIndex_.constFind(areas_[it.value()].parent)) {
-        const auto& area = areas_[it.value()];
-        if (layer_ == Layer::Reference)
-            return area.kind == Kind::Reference ? area.parent : area.id;
-        if (layer_ == Layer::Communes && area.kind == Kind::Subdistrict)
-            return area.id;
-        if ((layer_ == Layer::Subdistricts || layer_ == Layer::Communes)
-            && (area.kind == Kind::Province || area.kind == Kind::City))
-            return area.id;
-        if (area.kind == Kind::Region)
-            return area.id;
-    }
-    return {};
 }
 
 bool DistrictMap::within(const QString& id, const QString& parent) const
@@ -410,7 +472,7 @@ void DistrictMap::fitBounds(const QRectF& bounds)
 {
     if (globe_) {
         globe_->fit(bounds);
-        update();
+        updateMap();
         return;
     }
     const auto world = viewBounds();
@@ -432,7 +494,7 @@ void DistrictMap::zoomAt(double factor, const QPointF& pixel)
 {
     if (globe_) {
         globe_->zoomAt(factor, pixel);
-        update();
+        updateMap();
         return;
     }
     const auto anchor = pixelPoint(map_unproject(mapTransform(), coordinates(pixel)));
@@ -512,20 +574,22 @@ void DistrictMap::rebuildTileScene()
             if (!land)
                 continue;
             const auto boundary = boundaries_.constFind(area.id);
-            if (boundary != boundaries_.cend())
+            if (boundary != boundaries_.cend()) {
                 scene.add(boundary->outline, MAP_ATLAS_LAND, MAP_ATLAS_NORMAL);
+                scene.add(boundary->exterior.value_or(boundary->outline), MAP_ATLAS_COUNTRY_LINES, MAP_ATLAS_NORMAL);
+            }
         }
     }
-    if (layer_ == Layer::Local || layer_ == Layer::Subdistricts || layer_ == Layer::Communes) {
-        for (const auto& area : areas_) {
-            const auto parentLayer = layerFor(area.kind);
-            if (parentLayer < Layer::Regions || parentLayer >= layer_
-                || (parentLayer == Layer::Subdistricts && !scope_.isEmpty() && !within(area.id, scope_)))
-                continue;
-            const auto boundary = boundaries_.constFind(area.id);
-            if (boundary == boundaries_.cend())
-                continue;
-            scene.add(boundary->outline, MAP_ATLAS_OVERVIEW, MAP_ATLAS_NORMAL, area.color);
+    if (layer_ <= Layer::Communes) {
+        // Paint broad areas first so each finer fallback remains visible where the active layer has no geometry.
+        for (int parent = static_cast<int>(Layer::Regions); parent < static_cast<int>(layer_); ++parent) {
+            for (const auto& area : areas_) {
+                if (layerFor(area.kind) != static_cast<Layer>(parent))
+                    continue;
+                const auto boundary = boundaries_.constFind(area.id);
+                if (boundary != boundaries_.cend())
+                    scene.add(boundary->outline, MAP_ATLAS_OVERVIEW, MAP_ATLAS_NORMAL, area.color);
+            }
         }
     }
     active_ = nullptr;
@@ -580,15 +644,26 @@ void DistrictMap::rebuildTileScene()
 
 void DistrictMap::paintEvent(QPaintEvent*)
 {
+    if (globe_ && globe_->usesAcceleratedSurface())
+        return;
+    QPainter painter(this);
+    paintMap(painter, nullptr);
+}
+
+void DistrictMap::paintMap(QPainter& painter, MapGlobeSurface* gpu)
+{
     if (tileSceneDirty_)
         rebuildTileScene();
 
-    QPainter painter(this);
     const auto map = mapTransform();
-    if (globe_)
-        globe_->paint(painter);
-    else
+    if (globe_) {
+        const double fraction = campaignMillisecondsPerDay_ > 0
+            ? qMin(1.0, campaignDayFraction_ + campaignClockSync_.elapsed() / double(campaignMillisecondsPerDay_))
+            : campaignDayFraction_;
+        globe_->paint(painter, gpu, campaignDay_ + fraction, daylightContrast_);
+    } else {
         tiles_->paint(painter, rect(), map, devicePixelRatioF());
+    }
 
     painter.setRenderHint(QPainter::Antialiasing);
     if (!globe_ && !dragging_ && !hovered_.isEmpty() && hovered_ != selected_) {
@@ -634,11 +709,12 @@ void DistrictMap::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() != Qt::LeftButton)
         return QWidget::mousePressEvent(event);
+    lastMapInteraction_.start();
     press_ = previous_ = event->pos();
     dragging_ = false;
     if (!hovered_.isEmpty()) {
         hovered_.clear();
-        update();
+        updateMap();
     }
     event->accept();
 }
@@ -651,7 +727,7 @@ void DistrictMap::mouseMoveEvent(QMouseEvent* event)
         if (hovered_ != id) {
             hovered_ = id;
             setCursor(area ? Qt::PointingHandCursor : Qt::OpenHandCursor);
-            update();
+            updateMap();
         }
         return QWidget::mouseMoveEvent(event);
     }
@@ -660,7 +736,7 @@ void DistrictMap::mouseMoveEvent(QMouseEvent* event)
         setCursor(Qt::ClosedHandCursor);
         if (globe_) {
             globe_->rotate(event->pos() - previous_);
-            update();
+            updateMap();
         } else {
             const auto transform = mapTransform();
             moveCenter(center_ + pixelPoint(map_unproject(transform, coordinates(previous_)))
@@ -677,6 +753,7 @@ void DistrictMap::mouseReleaseEvent(QMouseEvent* event)
         return QWidget::mouseReleaseEvent(event);
     event->accept();
     setCursor(Qt::OpenHandCursor);
+    lastMapInteraction_.start();
     if (dragging_) {
         dragging_ = false;
         return;
@@ -687,6 +764,7 @@ void DistrictMap::mouseReleaseEvent(QMouseEvent* event)
 
 void DistrictMap::wheelEvent(QWheelEvent* event)
 {
+    lastMapInteraction_.start();
     const double steps = event->angleDelta().y() != 0 ? event->angleDelta().y() / 120.0
                                                       : event->pixelDelta().y() / 60.0;
     zoomAt(std::pow(1.3, steps), event->position());
@@ -697,7 +775,7 @@ bool DistrictMap::event(QEvent* event)
 {
     if (event->type() == QEvent::Leave && !hovered_.isEmpty()) {
         hovered_.clear();
-        update();
+        updateMap();
     }
     if (event->type() != QEvent::ToolTip)
         return QWidget::event(event);

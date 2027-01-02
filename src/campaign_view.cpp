@@ -19,7 +19,6 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
-#include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -312,41 +311,55 @@ QString tally(const sim::Parties& counts)
     return pieces.join(QStringLiteral("  ·  "));
 }
 
-struct PendingElection {
-    QString name;
-    GameScreen screen;
+struct AgendaTopic {
+    const char* proposal;
+    const char* situation;
+    int category;
 };
+
+const AgendaTopic& monthlyTopic(bool federal, int month)
+{
+    static constexpr AgendaTopic federation[] = {
+        {"跨州灾害互助预算案", "多个加盟州请求共用应急仓库，理事会关注费用分摊。", 1},
+        {"联邦邮政网络更新案", "海外属地反映邮件积压，国会准备审查航线与资费。", 0},
+        {"联邦港口数据公开案", "港口之间的货运信息格式各异，商会要求统一查询。", 0},
+        {"跨州电网备用容量案", "电力调度机构要求建立备用容量，受益与出资范围有争议。", 1},
+        {"联邦机关采购公开案", "数个党团要求公开大型采购的评审与合同变更。", 0},
+        {"跨州学历互认框架案", "毕业生要求减少跨州就业手续，各州代表讨论监管责任。", 1},
+        {"联邦档案数字化案", "议会希望在开放历史档案的同时保护个人资料。", 0},
+        {"海外公共服务协作案", "岛屿代表请求协调公共服务航线和联合采购。", 1},
+    };
+    static constexpr AgendaTopic republic[] = {
+        {"地方铁路运营案", "地方列车减班，居民和运营单位对最低服务标准意见不一。", 0},
+        {"州政府基层医院预算案", "基层医院等待拨款，议会应讨论资金优先顺序。", 2},
+        {"大区议会选举法修订案", "地方议会请求厘清候选登记期限和公开计票要求。", 1},
+        {"社区供水检修案", "数个省区报告管网老化，居民要求公布检修排期。", 0},
+        {"历史街区维护预算案", "地方政府提交历史建筑维修清单，预算委员会要求逐项复核。", 2},
+        {"省市行政听证程序案", "商户与住户希望在规划决定前获得公开听证。", 0},
+        {"省区财政资料公开案", "多个党团要求统一公开地方财政和决算资料。", 0},
+        {"公共图书馆网络预算案", "偏远公社希望共享馆藏，议会正在比较建设方案。", 2},
+    };
+    return federal ? federation[month % std::size(federation)] : republic[month % std::size(republic)];
+}
+
+QString politicalActionName(sim::PoliticalAction action)
+{
+    switch (action) {
+    case sim::PoliticalAction::Address: return QStringLiteral("总统已发表政策讲话");
+    case sim::PoliticalAction::Consult: return QStringLiteral("总统已召集磋商");
+    case sim::PoliticalAction::Hearing: return QStringLiteral("议会已举行公开听证");
+    case sim::PoliticalAction::Negotiate: return QStringLiteral("议会已举行跨党团协商");
+    case sim::PoliticalAction::None: return {};
+    }
+    return {};
+}
 
 QString billReferences(bool federal)
 {
     return federal ? QStringLiteral("FU.10 / FU.13–15") : QStringLiteral("TR.II.x / TR.III.viii / TR.III.xvi / TR.III.xli");
 }
 
-std::optional<PendingElection> pendingElection(const sim::Campaign& game)
-{
-    if (game.month >= game.houseDue || (game.month >= game.federalDue && game.houseMonth != game.month))
-        return PendingElection{QStringLiteral("理想国众议院选举"), GameScreen::RepublicElection};
-    if (game.month >= game.federalDue)
-        return PendingElection{QStringLiteral("联邦国会改选"), GameScreen::FederalElection};
-    if (game.month >= game.presidentDue)
-        return PendingElection{QStringLiteral("理想国总统选举"), GameScreen::RepublicPresident};
-    return std::nullopt;
-}
-
 } // namespace
-
-CampaignViews::CampaignViews(Save save, Navigate navigate, OpenSymbol openSymbol, const QStringList& memberNames,
-                             sim::LegislatureConfig legislature, const QStringList& chamberReferences)
-    : game_(legislature), save_(std::move(save)), navigate_(std::move(navigate)), openSymbol_(std::move(openSymbol)),
-      members_(memberNames), chamberReferences_(chamberReferences)
-{
-    QSettings settings;
-    for (const auto* key : {"campaign/session-v5", "campaign/session-v4", "campaign/session-v3", "campaign/session-v2"}) {
-        const auto stored = settings.value(key).toString();
-        if (!stored.isEmpty() && game_.decode(stored.toStdString()))
-            break;
-    }
-}
 
 QWidget* CampaignViews::make(GameScreen screen, const QString& population)
 {
@@ -367,10 +380,9 @@ QWidget* CampaignViews::make(GameScreen screen, const QString& population)
 
 void CampaignViews::log(const QString& refs, const QString& event, const QString& detail)
 {
-    QSettings settings;
-    settings.setValue("campaign/session-v5", QString::fromStdString(game_.encode()));
-    settings.sync();
-    save_(refs, event, calendar(game_.month) + " · " + detail);
+    recordCheckpoint(true);
+    saveProgress();
+    save_(refs, event, gameDate(game_.elapsedDay()) + " · " + detail);
     refresh();
 }
 
@@ -378,6 +390,7 @@ void CampaignViews::refresh()
 {
     for (const auto& update : updates_)
         update();
+    refreshClock();
 }
 
 QWidget* CampaignViews::overview(bool federal, const QString& population)
@@ -451,26 +464,7 @@ QWidget* CampaignViews::overview(bool federal, const QString& population)
 
     auto* session = new QFormLayout(group(page.layout, QStringLiteral("模拟时间线")));
     auto* timeline = text();
-    auto* feedback = text({}, "result");
-    auto* advance = new QPushButton(QStringLiteral("推进至下个节点（最多 6 个月）"));
-    auto* nextEvent = new QPushButton;
     session->addRow(timeline);
-    session->addRow(advance);
-    session->addRow(nextEvent);
-    session->addRow(feedback);
-    QObject::connect(nextEvent, &QPushButton::clicked, page.scroll, [this] {
-        if (const auto event = pendingElection(game_))
-            navigate_(event->screen);
-    });
-    QObject::connect(advance, &QPushButton::clicked, page.scroll, [=] {
-        const auto result = game_.advance();
-        if (result == sim::Result::Done) {
-            feedback->setText(calendar(game_.month));
-            log({}, QStringLiteral("推进时间"), QStringLiteral("抵达新的模拟日期。"));
-        } else {
-            feedback->setText(QStringLiteral("当前有法定选举待办，完成以后才能推进。"));
-        }
-    });
     if (federal) {
         auto* scenario = new QComboBox;
         scenario->addItems({QStringLiteral("议会内阁制 · 组阁谈判"), QStringLiteral("直选总统 · 议会竞选"),
@@ -486,11 +480,15 @@ QWidget* CampaignViews::overview(bool federal, const QString& population)
                 QStringLiteral("开始新剧本会替换当前进度，保留已有审查记录。")) != QMessageBox::Yes)
                 return;
             const std::array<sim::Scenario, 3> starts{sim::Scenario::Assembly, sim::Scenario::Direct, sim::Scenario::Coexistence};
+            playback_.stop();
+            pausedDayFraction_ = 0;
+            clockFeedback_.clear();
             game_.reset(starts[scenario->currentIndex()]);
             bills_ = {};
+            history_.clear();
+            committed_ = {game_.elapsedDay(), snapshot()};
             for (const auto& resetDraft : resetDrafts_)
                 resetDraft();
-            feedback->clear();
             log({}, QStringLiteral("新剧本"), scenario->currentText());
             navigate_(GameScreen::RepublicElection);
         });
@@ -504,11 +502,7 @@ QWidget* CampaignViews::overview(bool federal, const QString& population)
                 styleMode(game_.currentMode)));
         timeline->setText(QStringLiteral("当前 %1\n众议院定期改选 %2  ·  联邦国会改选 %3  ·  总统选举 %4")
             .arg(calendar(game_.month), calendar(game_.houseDue), calendar(game_.federalDue), calendar(game_.presidentDue)));
-        const auto event = pendingElection(game_);
-        advance->setEnabled(!event);
-        nextEvent->setVisible(event.has_value());
-        if (event)
-            nextEvent->setText(QStringLiteral("待办：%1").arg(event->name));
+
     });
     page.layout->addStretch();
     return page.scroll;
@@ -652,19 +646,11 @@ QWidget* CampaignViews::elections(bool federal)
             else
                 game_.player = previousParty;
         });
-        auto* clock = new QPushButton(QStringLiteral("推进 6 个月或抵达下个选举"));
         auto* federalLink = new QPushButton(QStringLiteral("前往联邦国会改选"));
         auto* presidentLink = new QPushButton(QStringLiteral("前往州总统模拟"));
-        page.layout->addWidget(clock);
         page.layout->addWidget(federalLink);
         page.layout->addWidget(presidentLink);
         QObject::connect(presidentLink, &QPushButton::clicked, page.scroll, [this] { navigate_(GameScreen::RepublicPresident); });
-        QObject::connect(clock, &QPushButton::clicked, page.scroll, [=] {
-            const auto result = game_.advance();
-            feedback->setText(result == sim::Result::Done ? calendar(game_.month) : QStringLiteral("请先完成当期众议院、联邦国会或总统选举。"));
-            if (result == sim::Result::Done)
-                log({}, QStringLiteral("推进时间"), calendar(game_.month));
-        });
         QObject::connect(federalLink, &QPushButton::clicked, page.scroll, [this] { navigate_(GameScreen::FederalElection); });
         const auto refreshElection = [=] {
             current->setText(QStringLiteral("当前 %1  ·  剩余竞选点 %2  ·  接下来总统选举 %3\n%4")
@@ -772,6 +758,88 @@ void CampaignViews::addPresidentialElection(QVBoxLayout& layout, QWidget* page)
     });
 }
 
+void CampaignViews::addPoliticalAgenda(QVBoxLayout& layout, bool federal, bool president,
+                                      QLineEdit* proposalTitle, QComboBox* proposalKind)
+{
+    auto* box = group(&layout, president ? QStringLiteral("总统活动") : QStringLiteral("议会活动"));
+    auto* body = new QVBoxLayout(box);
+    auto* topic = text();
+    auto* situation = text({}, "muted");
+    auto* actions = text({}, "muted");
+    topic->setObjectName(president ? "presidentialAgenda" : "parliamentAgenda");
+    body->addWidget(topic);
+    body->addWidget(situation);
+    body->addWidget(actions);
+    auto* buttons = new QHBoxLayout;
+    auto* outreach = new QPushButton(president ? QStringLiteral("发表政策讲话") : QStringLiteral("举行公开听证"));
+    auto* negotiate = new QPushButton(president ? QStringLiteral("召集党团磋商") : QStringLiteral("跨党团协商"));
+    outreach->setObjectName("agendaOutreach");
+    negotiate->setObjectName("agendaNegotiate");
+    outreach->setToolTip(QStringLiteral("增加民意支持。总统讲话与公开听证配合时额外获得支持。"));
+    negotiate->setToolTip(QStringLiteral("增加少量民意支持。两边都参与磋商时，增加玩家竞选势能。"));
+    buttons->addWidget(outreach);
+    buttons->addWidget(negotiate);
+    QPushButton* load = nullptr;
+    if (proposalTitle && proposalKind) {
+        load = new QPushButton(QStringLiteral("载入议案表单"));
+        load->setObjectName("agendaLoadProposal");
+        buttons->addWidget(load);
+        QObject::connect(load, &QPushButton::clicked, box, [=] {
+            const auto& item = monthlyTopic(federal, game_.month);
+            proposalTitle->setText(QString::fromUtf8(item.proposal));
+            proposalKind->setCurrentIndex(item.category);
+            proposalTitle->setFocus();
+        });
+    }
+    buttons->addStretch();
+    body->addLayout(buttons);
+
+    const auto act = [this, federal, president](sim::PoliticalAction action) {
+        const int approval = game_.agenda(federal).approval;
+        const int mandate = game_.mandate;
+        if (game_.politicalAction(federal, action) != sim::Result::Done)
+            return;
+        const auto& item = monthlyTopic(federal, game_.month);
+        const auto detail = QStringLiteral("%1 · 民意支持 %2 → %3 · 竞选势能 %4 → %5")
+            .arg(QString::fromUtf8(item.proposal)).arg(approval).arg(game_.agenda(federal).approval)
+            .arg(mandate).arg(game_.mandate);
+        log({}, (federal ? QStringLiteral("联邦") : QStringLiteral("理想国"))
+            + (president ? QStringLiteral("总统活动") : QStringLiteral("议会活动")), politicalActionName(action) + " · " + detail);
+    };
+    QObject::connect(outreach, &QPushButton::clicked, box, [=] {
+        act(president ? sim::PoliticalAction::Address : sim::PoliticalAction::Hearing);
+    });
+    QObject::connect(negotiate, &QPushButton::clicked, box, [=] {
+        act(president ? sim::PoliticalAction::Consult : sim::PoliticalAction::Negotiate);
+    });
+    updates_.push_back([=] {
+        const auto& item = monthlyTopic(federal, game_.month);
+        const auto& agenda = game_.agenda(federal);
+        topic->setText(QStringLiteral("%1 · 民意支持 %2/100").arg(QString::fromUtf8(item.proposal)).arg(agenda.approval));
+        situation->setText(QString::fromUtf8(item.situation));
+        QStringList completed;
+        if (agenda.president != sim::PoliticalAction::None)
+            completed.append(politicalActionName(agenda.president));
+        if (agenda.parliament != sim::PoliticalAction::None)
+            completed.append(politicalActionName(agenda.parliament));
+        const bool seated = (federal ? game_.congressMonth : game_.houseMonth) >= 0;
+        if (!president && !seated)
+            completed.append(QStringLiteral("待本届议会组成"));
+        if (completed.isEmpty())
+            completed.append(QStringLiteral("本月议题待处理"));
+        actions->setText(completed.join(QStringLiteral(" · ")));
+        const bool ready = (president || seated)
+            && (president ? agenda.president : agenda.parliament) == sim::PoliticalAction::None;
+        outreach->setEnabled(ready);
+        negotiate->setEnabled(ready);
+        if (load) {
+            const auto stage = bills_[federal].stage();
+            load->setEnabled(seated && stage != law::Stage::President && stage != law::Stage::Reconsideration
+                             && stage != law::Stage::MandatoryPublication);
+        }
+    });
+}
+
 QWidget* CampaignViews::parliament(bool federal)
 {
     const auto page = panel(federal ? QStringLiteral("联邦国会与联邦理事会") : QStringLiteral("理想国议会"),
@@ -789,10 +857,11 @@ QWidget* CampaignViews::parliament(bool federal)
         seats->viewport()->setAutoFillBackground(false);
     }
     page.layout->addWidget(seats);
-    auto* proposal = new QFormLayout(group(page.layout, QStringLiteral("议案推演")));
     auto* title = new QLineEdit;
     title->setPlaceholderText(federal ? QStringLiteral("例如：跨州电网预算") : QStringLiteral("例如：地方预算拨款"));
     auto* category = new QComboBox;
+    addPoliticalAgenda(*page.layout, federal, false, title, category);
+    auto* proposal = new QFormLayout(group(page.layout, QStringLiteral("议案推演")));
     auto* feedback = text({}, "result");
     const Bloc lower(3);
     const Bloc upper(5);
@@ -920,8 +989,15 @@ QWidget* CampaignViews::parliament(bool federal)
     resetDrafts_.push_back([=] {
         title->clear();
         feedback->clear();
+        reconsiderDays->setMinimum(0);
         reconsiderDays->setValue(0);
     });
+    if (federal) {
+        clockUpdates_.push_back([=] {
+            if (bill->stage() == Stage::Reconsideration)
+                reconsiderDays->setMinimum(qMin(reconsiderDays->maximum(), bill->daysSinceStage(game_.elapsedDay())));
+        });
+    }
 
     updates_.push_back([=] {
         sim::Parties others{};
@@ -958,6 +1034,9 @@ QWidget* CampaignViews::parliament(bool federal)
                 bill->stateStage = maintained ? Stage::President : Stage::Closed;
                 outcome = maintained ? QStringLiteral("维持原案，仍须州总统签署") : QStringLiteral("复议未通过");
             }
+            bill->stageDay = game_.elapsedDay();
+            reconsiderDays->setMinimum(0);
+            reconsiderDays->setValue(0);
             feedback->setText(bill->title + " · " + outcome + "\n" + voteSummary(first, second));
             log(refs, QStringLiteral("议会复议"), feedback->text());
             if (bill->stage() != Stage::Closed)
@@ -979,6 +1058,8 @@ QWidget* CampaignViews::parliament(bool federal)
             return;
         }
         *bill = {};
+        bill->stageDay = game_.elapsedDay();
+        reconsiderDays->setMinimum(0);
         reconsiderDays->setValue(0);
         bill->title = title->text().trimmed();
         bill->supportedByPlayer = (lower.mask() & (1 << game_.player)) != 0;
@@ -1003,7 +1084,9 @@ QWidget* CampaignViews::parliament(bool federal)
             switch (game_.stateBill(bill->stateKind, lower.mask(), upper.mask(), houseOverride->isChecked())) {
             case sim::BillStatus::HouseRejected: result = QStringLiteral("众议院未通过"); break;
             case sim::BillStatus::SenateRejected: result = QStringLiteral("两院同文案缺少参议院同意"); break;
-            case sim::BillStatus::Reconsideration: result = QStringLiteral("参议院反对，等待众议院复议"); break;
+            case sim::BillStatus::Reconsideration:
+                result = QStringLiteral("参议院反对，可重新组织支持后再表决");
+                break;
             case sim::BillStatus::Passed:
                 bill->stateStage = Stage::President;
                 result = QStringLiteral("议会审议通过，待州总统签署");
@@ -1034,6 +1117,7 @@ QWidget* CampaignViews::presidency(bool federal)
     page.layout->addWidget(federal
         ? symbolPreviews({Symbol::FederalPresidentFlag, Symbol::FederalPresidentEmblem}, openSymbol_)
         : symbolPreviews({Symbol::RepublicPresidentFlag, Symbol::RepublicPresidentEmblem}, openSymbol_));
+    addPoliticalAgenda(*page.layout, federal, true);
 
     auto* bill = &bills_[federal];
     auto* review = new QFormLayout(group(page.layout, federal ? QStringLiteral("联邦总统审议") : QStringLiteral("州总统审议")));
@@ -1109,8 +1193,25 @@ QWidget* CampaignViews::presidency(bool federal)
         status->setText(detail);
         status->setVisible(!detail.isEmpty());
     });
+    if (federal) {
+        clockUpdates_.push_back([=] {
+            const auto stage = bill->stage();
+            if (stage != Stage::President && stage != Stage::MandatoryPublication)
+                return;
+            const int elapsed = bill->daysSinceStage(game_.elapsedDay());
+            days->setMinimum(qMin(days->maximum(), elapsed));
+            if (stage == Stage::President) {
+                veto->setEnabled(elapsed <= 10);
+                if (elapsed > 10)
+                    status->setText(QStringLiteral("收到议案已超过 10 日，退回期限已届满。"));
+            } else if (elapsed > 5) {
+                status->setText(QStringLiteral("原案已强制生效，签署公布已超过 5 日期限。"));
+            }
+        });
+    }
     const auto clearInputs = [=] {
         reason->clear();
+        days->setMinimum(0);
         days->setValue(0);
         error->clear();
     };
@@ -1154,6 +1255,7 @@ QWidget* CampaignViews::presidency(bool federal)
             bill->stateStage = Stage::Reconsideration;
         }
         bill->returnReason = explanation;
+        bill->stageDay = game_.elapsedDay();
         clearInputs();
         log(billReferences(federal), QStringLiteral("总统退回复议"),
             bill->title + (explanation.isEmpty() ? QStringLiteral(" · 退回复议") : " · " + explanation));

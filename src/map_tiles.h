@@ -32,7 +32,7 @@ void paintAtlasPath(QPainter& painter, const QPainterPath& path, MapAtlasStyle s
 
 // The widget composites images. Pool workers rasterize independent images from the same scene.
 void paintAtlasScene(QPainter& painter, const MapTileScene& scene, MapBounds viewport,
-                     const std::atomic_bool& obsolete);
+                     const std::atomic_bool& obsolete, double strokeScale = 1.0);
 
 class MapTileCache {
 public:

@@ -14,9 +14,11 @@ bool checkOverviewLayout(Desk& desk)
 {
     auto* navigation = desk.findChild<QTreeWidget*>("navigation");
     auto* banner = desk.findChild<QWidget*>("banner");
-    if (!navigation || !banner)
+    const auto clocks = desk.findChildren<QWidget*>("campaignClock");
+    if (!navigation || !banner || clocks.size() != 1 || !banner->isAncestorOf(clocks.first()))
         return false;
 
+    const auto* clock = clocks.first();
     const auto boxes = desk.findChildren<QGroupBox*>("overviewInfo");
     const auto flags = banner->findChildren<QWidget*>("clothFlag");
     const auto captions = banner->findChildren<QLabel*>();
@@ -48,12 +50,20 @@ bool checkOverviewLayout(Desk& desk)
         for (const int width : {desk.minimumWidth(), normalWidth}) {
             desk.resize(width, desk.minimumHeight());
             QApplication::processEvents();
+            const QRect clockBounds(clock->mapTo(banner, QPoint()), clock->size());
+            if (!clock->isVisible() || !banner->rect().contains(clockBounds)) {
+                qWarning("Campaign controls are clipped at width %d for %s.", width, qPrintable(page));
+                return false;
+            }
             QStringList visibleFlags;
             for (const auto* flag : flags) {
                 if (!flag->isVisible())
                     continue;
-                if (!flag->parentWidget()->rect().contains(flag->geometry())) {
-                    qWarning("Banner flag is clipped at width %d: %s", width, qPrintable(flag->accessibleName()));
+                const QRect flagBounds(flag->mapTo(banner, QPoint()), flag->size());
+                if (!flag->parentWidget()->rect().contains(flag->geometry())
+                    || !banner->rect().contains(flagBounds) || clockBounds.intersects(flagBounds)) {
+                    qWarning("Banner flag is clipped or overlaps the controls at width %d: %s",
+                             width, qPrintable(flag->accessibleName()));
                     return false;
                 }
                 visibleFlags.append(flag->accessibleName());
@@ -73,7 +83,8 @@ bool checkOverviewLayout(Desk& desk)
                 const bool clipped = caption->wordWrap() ? caption->height() < caption->heightForWidth(caption->width())
                                                           : caption->width() < caption->minimumSizeHint().width();
                 if (clipped) {
-                    qWarning("Banner text is clipped at width %d: %s", width, qPrintable(caption->text()));
+                    qWarning("Banner text is clipped at width %d for %s: %s",
+                             width, qPrintable(page), qPrintable(caption->text()));
                     return false;
                 }
             }

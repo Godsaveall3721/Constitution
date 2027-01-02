@@ -2,6 +2,7 @@
 #include "map_atlas.h"
 #include "map_svg.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -90,6 +91,35 @@ int main(void)
         || map_globe_project(globe, {-9.0, -12.0}, &disc)
         || map_globe_unproject(globe, {1.01, 0}, &geographic)) {
         fputs("Globe projection failed to wrap longitude or clip the back hemisphere.\n", stderr);
+        return 1;
+    }
+    const MapPoint sun{0, 0};
+    const auto fromWest = map_globe_direction(map_globe_projection({-45, 0}), sun);
+    const auto fromEast = map_globe_direction(map_globe_projection({45, 0}), sun);
+    const auto fromFarSide = map_globe_direction(map_globe_projection({130, 45}), sun);
+    if (fromWest.x < 0.7 || fromEast.x > -0.7 || fromWest.depth < 0.7 || fromEast.depth < 0.7
+        || fromFarSide.depth >= 0 || fromFarSide.y >= 0) {
+        fputs("The fixed light direction did not follow the globe view.\n", stderr);
+        return 1;
+    }
+    const auto noonPoint = map_solar_position(80, 360);
+    const auto fixedView = map_globe_projection(noonPoint);
+    const auto noon = map_globe_direction(fixedView, noonPoint);
+    const auto afternoon = map_globe_direction(fixedView, map_solar_position(80.25, 360));
+    const auto midnight = map_globe_direction(fixedView, map_solar_position(80.5, 360));
+    const auto beforeDayEnd = map_globe_direction(fixedView, map_solar_position(80.999999, 360));
+    const auto nextDay = map_globe_direction(fixedView, map_solar_position(81, 360));
+    if (noon.depth < 0.99 || afternoon.x > -0.99 || midnight.depth > -0.99
+        || std::abs(beforeDayEnd.x - nextDay.x) > 1e-5 || std::abs(beforeDayEnd.y - nextDay.y) > 1e-5) {
+        fputs("Solar motion did not alternate day and night continuously across the calendar boundary.\n", stderr);
+        return 1;
+    }
+    MapPoint foreground;
+    MapPoint background;
+    if (!map_solar_project({0.8, 0, 0.6}, &foreground) || foreground.x <= 1
+        || !map_solar_project({0.8, 0, -0.6}, &background) || background.x >= 1
+        || map_solar_project(noon, &foreground)) {
+        fputs("Sun placement put a near-side light behind the planet or in the camera view at noon.\n", stderr);
         return 1;
     }
     MapSvgShape shape;

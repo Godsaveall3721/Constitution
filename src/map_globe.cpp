@@ -1,5 +1,9 @@
 #include "map_globe.h"
+#include "campaign.h"
 #include "map_tiles.h"
+#ifdef CONSTITUTION_GLOBE_OPENGL
+#include "map_globe_gl.h"
+#endif
 
 #include <QMetaObject>
 #include <QPainter>
@@ -14,47 +18,93 @@
 namespace {
 
 constexpr double degrees = 180.0 / 3.14159265358979323846;
-constexpr int textureWidth = 4096;
-constexpr int textureHeight = 2080;
+constexpr int textureWidth = 5120;
+constexpr int textureHeight = 2600;
 constexpr double textureScale = textureWidth / 360.0;
 constexpr double maximumZoom = 8.0;
+constexpr double framePixelBudget = 600000;
+constexpr QRgb globeSea = 0xff729dbc;
+
+double smoothRamp(double from, double to, double value)
+{
+    const double t = qBound(0.0, (value - from) / (to - from), 1.0);
+    return t * t * (3 - 2 * t);
+}
 
 QImage globeTexture(const MapTileScene& scene, const std::atomic_bool& obsolete)
 {
-    QImage image(textureWidth, textureHeight, QImage::Format_RGB32);
+    QImage image(textureWidth, textureHeight, QImage::Format_RGBX8888);
     if (image.isNull())
         return image;
-    image.fill(atlasSea);
+    image.fill(QColor::fromRgb(globeSea));
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.translate(textureWidth / 2.0, textureHeight / 2.0);
     painter.scale(textureScale, textureScale);
     const double halfHeight = textureHeight / (2 * textureScale);
-    paintAtlasScene(painter, scene, {-180, -halfHeight, 180, halfHeight}, obsolete);
+    paintAtlasScene(painter, scene, {-180, -halfHeight, 180, halfHeight}, obsolete, 2.25);
     painter.end();
     return image;
 }
 
-QRgb sampleTexture(const QImage& texture, MapPoint point, double light)
+QRgb sampleTexture(const QImage& texture, MapPoint point)
 {
     if (texture.isNull())
-        return atlasSea;
+        return globeSea;
     const double scale = texture.width() / 360.0;
     const double x = qBound(0.0, texture.width() / 2.0 + point.x * scale - 0.5, texture.width() - 1.0);
     const double y = qBound(0.0, texture.height() / 2.0 + point.y * scale - 0.5, texture.height() - 1.0);
     const int left = static_cast<int>(x);
     const int top = static_cast<int>(y);
     const int right = qMin(left + 1, texture.width() - 1);
-    const auto* upper = reinterpret_cast<const QRgb*>(texture.constScanLine(top));
-    const auto* lower = reinterpret_cast<const QRgb*>(texture.constScanLine(qMin(top + 1, texture.height() - 1)));
+    const auto* upper = texture.constScanLine(top);
+    const auto* lower = texture.constScanLine(qMin(top + 1, texture.height() - 1));
     const double fx = x - left;
     const double fy = y - top;
-    const auto channel = [&](int (*component)(QRgb)) {
-        const double a = component(upper[left]) * (1 - fx) + component(upper[right]) * fx;
-        const double b = component(lower[left]) * (1 - fx) + component(lower[right]) * fx;
-        return std::min(255, qRound(light * (a * (1 - fy) + b * fy)));
+    const auto channel = [&](int component) {
+        const double a = upper[4 * left + component] * (1 - fx) + upper[4 * right + component] * fx;
+        const double b = lower[4 * left + component] * (1 - fx) + lower[4 * right + component] * fx;
+        return qRound(a * (1 - fy) + b * fy);
     };
-    return qRgb(channel(qRed), channel(qGreen), channel(qBlue));
+    return qRgb(channel(0), channel(1), channel(2));
+}
+
+void paintSun(QPainter& painter, QPointF center, double radius, const QRectF& viewport,
+              MapGlobeDirection sun, double contrast)
+{
+    MapPoint projected;
+    if (!map_solar_project(sun, &projected))
+        return;
+    const QPointF position = center + QPointF(projected.x, projected.y) * radius;
+    const double disc = qBound(9.0, 0.032 * qMin(viewport.width(), viewport.height()), 20.0);
+    const double halo = 2.5 * disc;
+    const double edge = std::min({position.x() - viewport.left(), viewport.right() - position.x(),
+                                  position.y() - viewport.top(), viewport.bottom() - position.y()});
+    if (edge <= -halo)
+        return;
+    const double fade = (1.85 + 2.65 * (1 - contrast)) * disc;
+    const double limb = sun.depth < 0 ? std::hypot(projected.x, projected.y) * radius - radius : fade;
+    const double strength = 0.46 + 0.54 * contrast;
+    const double haloOpacity = strength * smoothRamp(-halo, fade, edge) * smoothRamp(-halo, disc * 1.85, limb);
+    const double discOpacity = strength * smoothRamp(disc * 0.90, fade, edge) * smoothRamp(-disc / 4, disc * 1.5, limb);
+    QRadialGradient glow(position, halo);
+    glow.setColorAt(0, QColor(255, 190, 111, qRound(60 + 37 * contrast)));
+    glow.setColorAt(0.46, QColor(249, 161, 79, qRound(24 + 28 * contrast)));
+    glow.setColorAt(1, Qt::transparent);
+    painter.save();
+    painter.setPen(Qt::NoPen);
+    painter.setOpacity(haloOpacity);
+    painter.setBrush(glow);
+    painter.drawEllipse(position, halo, halo);
+
+    QRadialGradient surface(position, disc, position - QPointF(disc * 0.16, disc * 0.22));
+    surface.setColorAt(0, QColor("#fff1cb"));
+    surface.setColorAt(0.71, QColor("#f4cd88"));
+    surface.setColorAt(1, QColor("#d18e4f"));
+    painter.setOpacity(discOpacity);
+    painter.setBrush(surface);
+    painter.drawEllipse(position, disc, disc);
+    painter.restore();
 }
 
 } // namespace
@@ -73,6 +123,38 @@ MapGlobe::~MapGlobe()
     worker_.waitForDone();
 }
 
+void MapGlobe::enableAcceleration(PaintSurface paint)
+{
+#ifdef CONSTITUTION_GLOBE_OPENGL
+    surface_ = MapGlobeSurface::create(widget_, std::move(paint));
+    if (surface_) {
+        resizeSurface();
+        surface_->show();
+    }
+#else
+    Q_UNUSED(paint);
+#endif
+}
+
+bool MapGlobe::usesAcceleratedSurface() const
+{
+    return surface_ && !surface_->isHidden();
+}
+
+void MapGlobe::resizeSurface()
+{
+    if (surface_)
+        surface_->setGeometry(widget_.rect());
+}
+
+void MapGlobe::update()
+{
+    if (usesAcceleratedSurface())
+        surface_->update();
+    else
+        widget_.update();
+}
+
 void MapGlobe::setScene(std::shared_ptr<const MapTileScene> scene)
 {
     if (obsolete_)
@@ -86,6 +168,12 @@ void MapGlobe::reset()
 {
     center_ = {15, 45};
     zoom_ = 1.0;
+}
+
+void MapGlobe::spin(double degrees)
+{
+    if (zoom_ <= 1.1)
+        center_.setX(std::remainder(center_.x() + degrees, 360));
 }
 
 void MapGlobe::centerOn(MapPoint reference)
@@ -160,83 +248,138 @@ void MapGlobe::requestTexture()
     worker_.start(QRunnable::create([this, scene, token] {
         QVector<QImage> textures{globeTexture(*scene, *token)};
         while (textures.last().width() > 512 && !token->load(std::memory_order_relaxed)) {
-            const auto half = textures.last().scaled(textures.last().size() / 2,
-                                                     Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-            textures.append(half);
+            auto half = textures.last().scaled(textures.last().size() / 2,
+                                               Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            textures.append(half.convertToFormat(QImage::Format_RGBX8888));
         }
         if (token->load(std::memory_order_relaxed))
             return;
-        QMetaObject::invokeMethod(&widget_, [this, token, textures = std::move(textures)] {
+        QMetaObject::invokeMethod(&widget_, [this, token, textures = std::move(textures)]() mutable {
             if (token->load(std::memory_order_relaxed))
                 return;
-            textures_ = textures;
+            textures_ = std::move(textures);
             frame_ = {};
-            widget_.update();
+            update();
         }, Qt::QueuedConnection);
     }));
 }
 
-QImage MapGlobe::renderFrame(QSize size) const
+QImage MapGlobe::renderFrame(QSize size, const QRect& area, MapGlobeProjection view,
+                             MapGlobeDirection sun, double contrast) const
 {
     QImage image(size, QImage::Format_ARGB32_Premultiplied);
     if (image.isNull())
         return image;
     image.fill(Qt::transparent);
-    const auto view = map_globe_projection({center_.x(), center_.y()});
     const auto center = midpoint();
-    const double stepX = widget_.width() / (double(size.width()) * radius());
-    const double stepY = widget_.height() / (double(size.height()) * radius());
-    const double texelsPerPixel = textureScale * degrees * qMax(stepX, stepY);
+    const double distance = radius();
+    const double stepX = area.width() / (double(size.width()) * distance);
+    const double stepY = area.height() / (double(size.height()) * distance);
+    const double pixel = qMax(stepX, stepY);
+    const double texelsPerPixel = textureScale * degrees * pixel;
     const int lastLevel = qMax(0, static_cast<int>(textures_.size()) - 1);
-    const auto texture = textures_.value(qBound(0, qRound(std::log2(texelsPerPixel)), lastLevel));
-    const double left = 0.5 * stepX - center.x() / radius();
-    const double top = 0.5 * stepY - center.y() / radius();
+    const int level = qBound(0, static_cast<int>(std::floor(std::log2(texelsPerPixel / 1.4))), lastLevel);
+    const auto texture = textures_.value(level);
+    const double left = 0.5 * stepX + (area.left() - center.x()) / distance;
+    const double top = 0.5 * stepY + (area.top() - center.y()) / distance;
+    const double edge = 1 + 0.5 * pixel;
+    const double twilight = 0.52 - 0.30 * contrast;
     for (int y = 0; y < size.height(); ++y) {
         const double ny = top + y * stepY;
-        if (std::abs(ny) >= 1)
+        if (std::abs(ny) >= edge)
             continue;
-        const double reach = std::sqrt(1 - ny * ny);
+        const double reach = std::sqrt(edge * edge - ny * ny);
         auto* scan = reinterpret_cast<QRgb*>(image.scanLine(y));
         const int start = qMax(0, static_cast<int>(std::ceil((-reach - left) / stepX)));
         const int end = qMin(size.width(), static_cast<int>(std::floor((reach - left) / stepX)) + 1);
         for (int x = start; x < end; ++x) {
             const double nx = left + x * stepX;
+            const double square = nx * nx + ny * ny;
+            MapPoint disc{nx, ny};
+            int alpha = 255;
+            if (square > (1 - 0.5 * pixel) * (1 - 0.5 * pixel)) {
+                const double length = std::sqrt(square);
+                alpha = qRound(255 * qBound(0.0, 0.5 + (1 - length) / pixel, 1.0));
+                if (length >= 1)
+                    disc = {nx * 0.999999 / length, ny * 0.999999 / length};
+            }
             MapPoint geographic;
-            if (!map_globe_unproject(view, {nx, ny}, &geographic))
+            if (!map_globe_unproject(view, disc, &geographic))
                 continue;
-            const auto point = map_reference_project(geographic.x, geographic.y);
-            const double depth = std::sqrt(qMax(0.0, 1 - nx * nx - ny * ny));
-            const double light = qBound(0.76, 0.84 + 0.17 * depth - 0.07 * nx - 0.10 * ny, 1.06);
-            scan[x] = sampleTexture(texture, point, light);
+            const auto albedo = sampleTexture(texture, map_reference_project(geographic.x, geographic.y));
+            const double depth = std::sqrt(qMax(0.0, 1 - square));
+            const double lightAngle = nx * sun.x + ny * sun.y + depth * sun.depth;
+            const double daylight = smoothRamp(-twilight, twilight, lightAngle);
+            const double direct = 0.38 + daylight * (0.46 + 0.16 * std::max(0.0, lightAngle));
+            const double light = 0.67 + contrast * (direct - 0.67);
+            const double skyLight = 0.5 + contrast * (daylight - 0.5);
+            const double limb = 1 - depth;
+            const double haze = limb * limb * limb * limb * (0.22 + 0.78 * skyLight);
+            const int red = qMin(255, qRound(qRed(albedo) * light + 29 * haze));
+            const int green = qMin(255, qRound(qGreen(albedo) * light + 57 * haze + 5 * (1 - skyLight)));
+            const int blue = qMin(255, qRound(qBlue(albedo) * light + 78 * haze + 15 * (1 - skyLight)));
+            scan[x] = alpha == 255 ? qRgb(red, green, blue) : qPremultiply(qRgba(red, green, blue, alpha));
         }
     }
     return image;
 }
 
-void MapGlobe::paint(QPainter& painter)
+void MapGlobe::paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays, double contrast)
 {
     requestTexture();
     const auto center = midpoint();
     const double distance = radius();
     QRadialGradient sky(center, qMax(distance * 1.25, widget_.width() * 0.5));
-    sky.setColorAt(0, QColor("#344c67"));
-    sky.setColorAt(1, QColor("#121e31"));
+    sky.setColorAt(0, QColor("#203951"));
+    sky.setColorAt(1, QColor("#101a2c"));
     painter.fillRect(widget_.rect(), sky);
 
+    const auto view = map_globe_projection({center_.x(), center_.y()});
+    const auto sun = map_globe_direction(view, map_solar_position(elapsedDays, 12 * sim::daysPerMonth));
+    painter.setRenderHint(QPainter::Antialiasing);
+    const double atmosphere = distance + 8;
+    QRadialGradient halo(center, atmosphere);
+    halo.setColorAt(0, Qt::transparent);
+    halo.setColorAt((distance - 1) / atmosphere, QColor(94, 160, 211, 48));
+    halo.setColorAt(1, Qt::transparent);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(halo);
+    painter.drawEllipse(center, atmosphere, atmosphere);
+    const auto drawSun = [&] { paintSun(painter, center, distance, widget_.rect(), sun, contrast); };
+    if (sun.depth < 0)
+        drawSun();
+
+#ifdef CONSTITUTION_GLOBE_OPENGL
+    if (gpu && gpu->render(painter, center, distance, view, sun, contrast, textures_)) {
+        if (sun.depth >= 0)
+            drawSun();
+        return;
+    }
+#else
+    Q_UNUSED(gpu);
+#endif
+
+    const double extent = distance + 2;
+    const QRect area = QRectF(center.x() - extent, center.y() - extent, 2 * extent, 2 * extent)
+        .toAlignedRect().intersected(widget_.rect());
+    if (area.isEmpty())
+        return;
     const double sampleRatio = qMin(widget_.devicePixelRatioF(),
-        920.0 / qMax(widget_.width(), widget_.height()));
-    const QSize size = widget_.size() * sampleRatio;
+        std::sqrt(framePixelBudget / (area.width() * double(area.height()))));
+    const QSize size = area.size() * sampleRatio;
     if (size.isEmpty())
         return;
-    if (frame_.size() != size || paintedCenter_ != center_ || paintedRadius_ != distance) {
-        frame_ = renderFrame(size);
+    if (frame_.size() != size || paintedArea_ != area || paintedCenter_ != center_ || paintedRadius_ != distance
+        || paintedDay_ != elapsedDays || paintedContrast_ != contrast) {
+        frame_ = renderFrame(size, area, view, sun, contrast);
+        paintedArea_ = area;
         paintedCenter_ = center_;
         paintedRadius_ = distance;
+        paintedDay_ = elapsedDays;
+        paintedContrast_ = contrast;
     }
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    painter.drawImage(widget_.rect(), frame_);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QColor("#86a3bc"));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawEllipse(center, distance, distance);
+    painter.drawImage(area, frame_);
+    if (sun.depth >= 0)
+        drawSun();
 }

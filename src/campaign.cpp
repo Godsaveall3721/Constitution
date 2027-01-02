@@ -84,6 +84,8 @@ Campaign::Campaign(LegislatureConfig config, Scenario scenario) : legislature_(c
 void Campaign::reset(Scenario scenario)
 {
     month = houseDue = federalDue = 0;
+    dayInMonth_ = 0;
+    agendas_ = {};
     presidentDue = 12;
     houseMonth = congressMonth = otherHouseMonth = -1;
     points = 8;
@@ -107,11 +109,60 @@ void Campaign::reset(Scenario scenario)
     election = forecastHouse();
 }
 
+int Campaign::nextElectionDay() const
+{
+    const int due = std::min({houseDue, federalDue, presidentDue});
+    return std::min(due, lastCampaignMonth + 1) * daysPerMonth;
+}
+
 Result Campaign::advance()
 {
-    if (month >= houseDue || month >= federalDue || month >= presidentDue)
+    return advanceTo(std::min(elapsedDay() + 6 * daysPerMonth, lastCampaignDay));
+}
+
+Result Campaign::advanceTo(int day)
+{
+    if (day <= elapsedDay() || day > lastCampaignDay)
+        return Result::Invalid;
+    const int due = nextElectionDay();
+    if (elapsedDay() >= due)
         return Result::PendingEvent;
-    month = std::min({month + 6, houseDue, federalDue, presidentDue});
+
+    const int destination = std::min(day, due);
+    const int newMonth = destination / daysPerMonth;
+    const int months = newMonth - month;
+    if (months > 0) {
+        for (auto& agenda : agendas_) {
+            const int change = std::clamp(50 - agenda.approval, -months, months);
+            agenda = {agenda.approval + change};
+        }
+    }
+    month = newMonth;
+    dayInMonth_ = destination % daysPerMonth;
+    return Result::Done;
+}
+
+Result Campaign::politicalAction(bool federal, PoliticalAction action)
+{
+    auto& agenda = agendas_[federal];
+    const bool presidential = action == PoliticalAction::Address || action == PoliticalAction::Consult;
+    if (!presidential && action != PoliticalAction::Hearing && action != PoliticalAction::Negotiate)
+        return Result::Invalid;
+    if (!presidential && (federal ? congressMonth : houseMonth) < 0)
+        return Result::PendingEvent;
+    auto& choice = presidential ? agenda.president : agenda.parliament;
+    if (choice != PoliticalAction::None)
+        return Result::Locked;
+
+    choice = action;
+    const bool publicHearing = agenda.president == PoliticalAction::Address
+        && agenda.parliament == PoliticalAction::Hearing;
+    const bool negotiated = agenda.president == PoliticalAction::Consult
+        && agenda.parliament == PoliticalAction::Negotiate;
+    const int outreach = action == PoliticalAction::Address ? 3 : action == PoliticalAction::Hearing ? 2 : 1;
+    agenda.approval = std::min(100, agenda.approval + outreach + (publicHearing ? 2 : 0));
+    if (negotiated)
+        mandate = std::min(15, mandate + 2);
     return Result::Done;
 }
 
@@ -283,6 +334,10 @@ PresidentialRace Campaign::previewPresident(int transferToLeader, int federalLea
         }
     }
     const int incumbentParty = candidateParty(president);
+    if (nextMode == Mode::Direct && incumbentParty >= 0) {
+        const int approvalShift = agendas_[false].approval + agendas_[true].approval - 100;
+        votes[incumbentParty] = static_cast<int>(votes[incumbentParty] * (1000LL + 2 * approvalShift) / 1000);
+    }
     if (consecutiveTerms >= 2 && incumbentParty >= 0 && candidates[incumbentParty] == president)
         votes[incumbentParty] = 0;
     race.first = votes;
@@ -494,7 +549,7 @@ void Campaign::recordFederalBill(bool passed)
 std::string Campaign::encode() const
 {
     std::ostringstream out;
-    out << "5 " << month << ' ' << houseDue << ' ' << federalDue << ' ' << presidentDue << ' '
+    out << "6 " << month << ' ' << houseDue << ' ' << federalDue << ' ' << presidentDue << ' '
         << houseMonth << ' ' << congressMonth << ' ' << points << ' ' << player << ' ' << president << ' '
         << consecutiveTerms << ' ' << premier << ' ' << caretaker << ' ' << coalition << ' ' << mandate << ' '
         << referendum << ' ' << refusedAppointments << ' ' << nominee << ' ' << nominationBloc << ' '
@@ -515,6 +570,10 @@ std::string Campaign::encode() const
         write(electionResult);
     for (const auto& delegation : federalOtherHouses_)
         write(delegation);
+    out << ' ' << dayInMonth_;
+    for (const auto& agenda : agendas_)
+        out << ' ' << agenda.approval << ' ' << static_cast<int>(agenda.president) << ' '
+            << static_cast<int>(agenda.parliament);
     return out.str();
 }
 
@@ -523,7 +582,7 @@ bool Campaign::decode(const std::string& input)
     Campaign copy(legislature_);
     std::istringstream in(input);
     int version, mode, next, senate;
-    if (!(in >> version) || version < 2 || version > 5)
+    if (!(in >> version) || version < 2 || version > 6)
         return false;
     in >> copy.month >> copy.houseDue >> copy.federalDue >> copy.presidentDue
        >> copy.houseMonth >> copy.congressMonth >> copy.points >> copy.player >> copy.president
@@ -563,6 +622,20 @@ bool Campaign::decode(const std::string& input)
         for (auto& delegation : copy.federalOtherHouses_)
             read(delegation);
     }
+    if (version >= 6) {
+        if (!(in >> copy.dayInMonth_) || copy.dayInMonth_ < 0 || copy.dayInMonth_ >= daysPerMonth)
+            return false;
+        for (auto& agenda : copy.agendas_) {
+            int presidentAction, parliamentAction;
+            if (!(in >> agenda.approval >> presidentAction >> parliamentAction)
+                || agenda.approval < 0 || agenda.approval > 100
+                || (presidentAction != 0 && (presidentAction < 1 || presidentAction > 2))
+                || (parliamentAction != 0 && (parliamentAction < 3 || parliamentAction > 4)))
+                return false;
+            agenda.president = static_cast<PoliticalAction>(presidentAction);
+            agenda.parliament = static_cast<PoliticalAction>(parliamentAction);
+        }
+    }
     if (version == 2) {
         for (int* party : {&copy.player, &copy.president, &copy.premier, &copy.caretaker, &copy.nominee}) {
             if (*party < -1 || *party >= static_cast<int>(previousParties.size()))
@@ -584,7 +657,7 @@ bool Campaign::decode(const std::string& input)
         return std::all_of(values.begin(), values.end(), [limit](int value) { return value >= 0 && value <= limit; });
     };
     if (!in || mode < 0 || mode > 1 || next < 0 || next > 1 || senate < 0 || senate > 2
-        || !partyValid(copy.player) || candidateParty(copy.president) < 0 || copy.month < 0 || copy.month > 1000000
+        || !partyValid(copy.player) || candidateParty(copy.president) < 0 || copy.month < 0 || copy.month > lastCampaignMonth
         || copy.houseDue < copy.month || copy.federalDue < copy.month || copy.presidentDue < copy.month
         || copy.otherHouseMonth < -1 || copy.otherHouseMonth > copy.month
         || copy.points < 0 || copy.points > 8 || copy.referendum < 0 || copy.referendum > 100
