@@ -39,7 +39,8 @@ public:
     explicit MapTileCache(QWidget& widget);
     ~MapTileCache();
 
-    void setScene(std::shared_ptr<const MapTileScene> scene);
+    void setScene(std::shared_ptr<const MapTileScene> scene, bool replaceLayer);
+    bool waitingForTiles() const;
     void paint(QPainter& painter, const QRect& rect, MapTransform view, qreal pixelRatio);
 
 private:

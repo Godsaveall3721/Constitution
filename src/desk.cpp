@@ -458,31 +458,26 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
         nodes.insert(it.key(), item);
     }
     auto* unionNode = nodes.value("Federal_Union");
-    auto* members = new QTreeWidgetItem({QStringLiteral("加盟州")});
-    auto* federalDistrict = new QTreeWidgetItem({QStringLiteral("联邦直辖区")});
-    auto* territories = new QTreeWidgetItem({QStringLiteral("联邦海外属地")});
-    members->setData(0, payloadRole, federalMembersMap);
-    federalDistrict->setData(0, payloadRole, federalDistrictsMap);
-    territories->setData(0, payloadRole, federalTerritoriesMap);
-    for (auto* group : {members, federalDistrict, territories})
+    const auto addGroup = [&](const QString& id) {
+        auto* group = new QTreeWidgetItem({data.hierarchy.value(id).name});
+        group->setData(0, payloadRole, id);
         group->setData(0, filterRole, group->text(0));
+        nodes.insert(id, group);
+        return group;
+    };
+    auto* members = addGroup(federalMembersMap);
+    const QList<QTreeWidgetItem*> groups{members, addGroup(federalDistrictsMap), addGroup(federalTerritoriesMap)};
     if (unionNode) {
         tree->addTopLevelItem(unionNode);
-        unionNode->addChildren({members, federalDistrict, territories});
+        unionNode->addChildren(groups);
     } else {
-        tree->addTopLevelItems({members, federalDistrict, territories});
+        tree->addTopLevelItems(groups);
     }
     for (auto it = data.districts.cbegin(); it != data.districts.cend(); ++it) {
         if (it.key() == "Federal_Union")
             continue;
         const auto parentId = data.hierarchy.value(it.key()).parent;
         auto* parent = nodes.value(parentId);
-        if (parentId == federalMembersMap)
-            parent = members;
-        else if (parentId == federalDistrictsMap)
-            parent = federalDistrict;
-        else if (parentId == federalTerritoriesMap)
-            parent = territories;
         if (parent && parent != nodes.value(it.key()))
             parent->addChild(nodes.value(it.key()));
         else
@@ -516,6 +511,13 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     auto* globe = new QPushButton(QStringLiteral("地球仪"));
     globe->setObjectName("globeToggle");
     globe->setCheckable(true);
+    auto* blackHole = new QPushButton(QStringLiteral("黑洞"));
+    blackHole->setObjectName("blackHoleSun");
+    blackHole->setAccessibleName(QStringLiteral("黑洞太阳彩蛋"));
+    blackHole->setToolTip(QStringLiteral("切换太阳的黑洞外观"));
+    blackHole->setCheckable(true);
+    const auto blackHoleSetting = QStringLiteral("map/blackHoleSun");
+    blackHole->setChecked(QSettings().value(blackHoleSetting, false).toBool());
     layer->addItems({QStringLiteral("联邦与海外属地"), QStringLiteral("理想国大区"), QStringLiteral("省与广域市"),
                      QStringLiteral("省区"), QStringLiteral("公社"), QStringLiteral("现实参考区划")});
     auto* zoomOut = new QPushButton(QStringLiteral("−"));
@@ -527,6 +529,7 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     auto* drill = new QPushButton(QStringLiteral("下级地图"));
     mapControls->addWidget(layer, 1);
     mapControls->addWidget(globe);
+    mapControls->addWidget(blackHole);
     mapControls->addWidget(drill);
     mapControls->addWidget(zoomOut);
     mapControls->addWidget(zoomIn);
@@ -534,6 +537,12 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     mapControls->addWidget(reset);
     mapLayout->addLayout(mapControls);
     map = new DistrictMap(data.basemap, data.boundaries, data.mapAreas, selectDistrict);
+    map->setBlackHoleSun(blackHole->isChecked());
+    QObject::connect(blackHole, &QPushButton::toggled, map, [map, blackHoleSetting](bool enabled) {
+        map->setBlackHoleSun(enabled);
+        QSettings().setValue(blackHoleSetting, enabled);
+    });
+    QObject::connect(globe, &QPushButton::toggled, blackHole, &QWidget::setVisible);
     const auto flatHelp = QStringLiteral("滚轮缩放，拖动平移，点击区域查看区划。");
     map->setToolTip(flatHelp);
     globe->setToolTip(QStringLiteral("切换地球仪视图"));
@@ -2024,6 +2033,7 @@ Desk::Desk()
         QToolButton#symbolCard:hover, QToolButton#symbolCard:focus { border-color: #a3833d; }
         QPushButton { background: #153650; color: #fff; padding: 7px 12px; border: 1px solid #153650; border-radius: 4px; }
         QPushButton:hover { background: #235672; }
+        QPushButton#blackHoleSun:checked { background: #303752; border-color: #e5b56c; color: #fff3da; }
         QPushButton:disabled { color: #667583; background: #e5ebf0; border-color: #c6d1dc; }
         QLineEdit:focus, QComboBox:focus, QPushButton:focus, QSpinBox:focus { border: 1px solid #ab781e; }
         QGroupBox { border: 1px solid #cbd6e0; margin-top: 1em; padding: 7px; border-radius: 5px; }

@@ -63,6 +63,7 @@ public:
     static Layer layerFor(DistrictMapArea::Kind kind);
     void setLayer(Layer layer);
     void setGlobeEnabled(bool enabled);
+    void setBlackHoleSun(bool enabled);
     void setCampaignClock(int day, double fraction, int millisecondsPerDay);
     void setSelected(const QString& id);
     void showChildren(const QString& id, Layer layer);
@@ -112,6 +113,8 @@ private:
     QPoint previous_;
     bool dragging_ = false;
     bool tileSceneDirty_ = true;
+    bool mapLayerDirty_ = true;
+    bool blackHoleSun_ = false;
     const DistrictMapArea* active_ = nullptr;
     std::unique_ptr<MapTileCache> tiles_;
     std::unique_ptr<MapGlobe> globe_;

@@ -4,10 +4,9 @@
 
 #include <QImage>
 #include <QPointF>
-#include <QThreadPool>
+#include <QTimer>
 #include <QVector>
 
-#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -28,7 +27,8 @@ public:
     bool usesAcceleratedSurface() const;
     void resizeSurface();
     void update();
-    void setScene(std::shared_ptr<const MapTileScene> scene);
+    void setScene(std::shared_ptr<const MapTileScene> scene, bool replaceLayer);
+    bool waitingForTexture() const;
     void reset();
     void spin(double degrees);
     void centerOn(MapPoint reference);
@@ -38,19 +38,20 @@ public:
     std::optional<QPointF> project(MapPoint reference) const;
     std::optional<MapPoint> unproject(QPointF pixel) const;
     double radius() const;
-    void paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays, double contrast);
+    void paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays, double contrast, bool blackHoleSun);
 
 private:
+    struct TextureJob;
     QPointF midpoint() const;
-    void requestTexture();
+    void cancelTexture();
+    void receiveTexture();
     QImage renderFrame(QSize size, const QRect& area, MapGlobeProjection view,
                        MapGlobeDirection sun, double contrast) const;
 
     QWidget& widget_;
     std::unique_ptr<QWidget> surface_;
-    QThreadPool worker_;
-    std::shared_ptr<const MapTileScene> scene_;
-    std::shared_ptr<std::atomic_bool> obsolete_;
+    QTimer texturePoll_;
+    std::shared_ptr<TextureJob> textureJob_;
     QVector<QImage> textures_;
     QImage frame_;
     QPointF center_;

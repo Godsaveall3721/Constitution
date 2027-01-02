@@ -216,10 +216,11 @@ void MapGlobeSurface::uploadAtlas(const QVector<QImage>& atlas)
             gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             atlasKey_ = level.cacheKey();
-            atlasSize_ = level.size();
         }
+        atlasSize_ = level.size();
         return;
     }
+    atlasSize_ = {};
 }
 
 bool MapGlobeSurface::render(QPainter& painter, QPointF center, double radius, MapGlobeProjection view,

@@ -8,6 +8,7 @@
 #include <QColor>
 #include <QFile>
 #include <QHelpEvent>
+#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPolygonF>
@@ -180,6 +181,63 @@ QPainterPath landCoverage(const QVector<QPainterPath>& parts, int begin, int end
     return landCoverage(parts, begin, middle).united(landCoverage(parts, middle, end));
 }
 
+QPainterPath derivedCountryBorders(const QVector<QPainterPath>& parts, const QPainterPath& sourceBorders)
+{
+    const auto outline = exteriorBoundary(landCoverage(parts, 0, parts.size()));
+    if (parts.size() == 1)
+        return outline;
+
+    QVector<QRectF> bounds;
+    bounds.reserve(parts.size());
+    for (const auto& part : parts)
+        bounds.append(part.boundingRect());
+
+    // Use nearly closed SVG outlines as coverage without changing how they are drawn.
+    constexpr double probeDistance = .018;
+    QPainterPath sourceArea;
+    for (const auto& ring : sourceBorders.toSubpathPolygons())
+        if (ring.size() >= 4 && QLineF(ring.first(), ring.last()).length() <= probeDistance)
+            sourceArea.addPolygon(ring);
+    const auto sourceBounds = sourceArea.boundingRect();
+
+    const auto onLand = [&](const QPointF& point) {
+        for (int i = 0; i < parts.size(); ++i)
+            if (bounds.at(i).contains(point) && parts.at(i).contains(point))
+                return true;
+        return false;
+    };
+
+    // Misaligned subdivision polygons can leave hairline cracks in their union.
+    // A derived border needs open space on at least one side of the segment.
+    QPainterPath borders;
+    for (const auto& ring : outline.toSubpathPolygons()) {
+        bool drawing = false;
+        for (int i = 1; i < ring.size(); ++i) {
+            const auto start = ring.at(i - 1);
+            const auto end = ring.at(i);
+            const auto delta = end - start;
+            const double length = std::hypot(delta.x(), delta.y());
+            if (length == 0)
+                continue;
+            const auto midpoint = (start + end) * .5;
+            const auto offset = QPointF(-delta.y(), delta.x()) * (probeDistance / length);
+            const auto left = midpoint + offset;
+            const auto right = midpoint - offset;
+            const bool insideSource = sourceBounds.contains(left) && sourceBounds.contains(right)
+                && sourceArea.contains(left) && sourceArea.contains(right);
+            if (insideSource || (onLand(left) && onLand(right))) {
+                drawing = false;
+                continue;
+            }
+            if (!drawing)
+                borders.moveTo(start);
+            borders.lineTo(end);
+            drawing = true;
+        }
+    }
+    return borders;
+}
+
 void collectParentBoundaries(AtlasReader& atlas)
 {
     auto& boundaries = *atlas.districts;
@@ -238,7 +296,7 @@ bool readDistrictAtlas(DistrictBasemap& basemap, QMap<QString, DistrictBoundary>
         return false;
     for (auto& part : basemap) {
         if (!part.land.isEmpty())
-            part.borders.addPath(exteriorBoundary(landCoverage(part.land, 0, part.land.size())));
+            part.borders.addPath(derivedCountryBorders(part.land, part.borders));
     }
     collectParentBoundaries(reader);
     return !basemap.isEmpty() && boundaries.contains(QStringLiteral("The_Republic_State"));
@@ -298,7 +356,7 @@ void DistrictMap::setLayer(Layer layer)
     const bool wasScoped = !scope_.isEmpty();
     layer_ = layer;
     scope_.clear();
-    tileSceneDirty_ = true;
+    mapLayerDirty_ = true;
     hovered_.clear();
     if (wasScoped || (!globe_ && previousBounds != viewBounds()))
         resetView();
@@ -310,6 +368,7 @@ void DistrictMap::setGlobeEnabled(bool enabled)
 {
     if (enabled == bool(globe_))
         return;
+    mapLayerDirty_ = true;
     if (enabled) {
         globe_ = std::make_unique<MapGlobe>(*this);
         globe_->enableAcceleration([this](QPainter& painter, MapGlobeSurface* gpu) {
@@ -318,9 +377,15 @@ void DistrictMap::setGlobeEnabled(bool enabled)
     } else {
         globe_.reset();
     }
-    tileSceneDirty_ = true;
     resetView();
     updateGlobePlayback();
+}
+
+void DistrictMap::setBlackHoleSun(bool enabled)
+{
+    blackHoleSun_ = enabled;
+    if (globe_)
+        updateMap();
 }
 
 void DistrictMap::setCampaignClock(int day, double fraction, int millisecondsPerDay)
@@ -430,7 +495,7 @@ void DistrictMap::setSelected(const QString& id)
         if (layerFor(area.kind) == layer_) {
             if (!scope_.isEmpty() && !within(id, scope_)) {
                 scope_.clear();
-                tileSceneDirty_ = true;
+                mapLayerDirty_ = true;
             }
             if (area.kind == DistrictMapArea::Kind::FederalGroup
                 || area.kind == DistrictMapArea::Kind::FederalDistrict) {
@@ -449,7 +514,7 @@ void DistrictMap::showChildren(const QString& id, Layer layer)
 {
     layer_ = layer;
     scope_ = id;
-    tileSceneDirty_ = true;
+    mapLayerDirty_ = true;
     resetView();
 }
 
@@ -636,10 +701,11 @@ void DistrictMap::rebuildTileScene()
     }
     const auto snapshot = std::make_shared<const MapTileScene>(std::move(scene));
     if (globe_)
-        globe_->setScene(snapshot);
+        globe_->setScene(snapshot, mapLayerDirty_);
     else
-        tiles_->setScene(snapshot);
+        tiles_->setScene(snapshot, mapLayerDirty_);
     tileSceneDirty_ = false;
+    mapLayerDirty_ = false;
 }
 
 void DistrictMap::paintEvent(QPaintEvent*)
@@ -652,7 +718,7 @@ void DistrictMap::paintEvent(QPaintEvent*)
 
 void DistrictMap::paintMap(QPainter& painter, MapGlobeSurface* gpu)
 {
-    if (tileSceneDirty_)
+    if (tileSceneDirty_ || mapLayerDirty_)
         rebuildTileScene();
 
     const auto map = mapTransform();
@@ -660,7 +726,7 @@ void DistrictMap::paintMap(QPainter& painter, MapGlobeSurface* gpu)
         const double fraction = campaignMillisecondsPerDay_ > 0
             ? qMin(1.0, campaignDayFraction_ + campaignClockSync_.elapsed() / double(campaignMillisecondsPerDay_))
             : campaignDayFraction_;
-        globe_->paint(painter, gpu, campaignDay_ + fraction, daylightContrast_);
+        globe_->paint(painter, gpu, campaignDay_ + fraction, daylightContrast_, blackHoleSun_);
     } else {
         tiles_->paint(painter, rect(), map, devicePixelRatioF());
     }
@@ -699,6 +765,11 @@ void DistrictMap::paintMap(QPainter& painter, MapGlobeSurface* gpu)
             painter.drawText(box.adjusted(7, 0, -7, 0), Qt::AlignVCenter,
                              metrics.elidedText(active_->name, Qt::ElideRight, qMax(0, labelWidth - 14)));
         }
+    }
+    if (globe_ ? globe_->waitingForTexture() : tiles_->waitingForTiles()) {
+        painter.setPen(QColor(globe_ ? "#e5edf4" : "#4d6477"));
+        painter.drawText(rect().adjusted(12, 8, -12, -9), Qt::AlignBottom | Qt::AlignLeft,
+                         QStringLiteral("正在绘制地图…"));
     }
     painter.setPen(QColor("#a8b8c2"));
     painter.setBrush(Qt::NoBrush);

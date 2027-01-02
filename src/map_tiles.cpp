@@ -69,10 +69,17 @@ void MapTileCache::advanceGrid(double scale, qreal pixelRatio)
     current_ = {scale, pixelRatio, {}};
 }
 
-void MapTileCache::setScene(std::shared_ptr<const MapTileScene> scene)
+void MapTileCache::setScene(std::shared_ptr<const MapTileScene> scene, bool replaceLayer)
 {
     advanceGrid(current_.scale, current_.pixelRatio);
+    if (replaceLayer)
+        preview_ = {};
     scene_ = std::move(scene);
+}
+
+bool MapTileCache::waitingForTiles() const
+{
+    return !current_.complete && current_.images.isEmpty() && preview_.images.isEmpty();
 }
 
 void MapTileCache::drawGrid(QPainter& painter, const QRect& rect, MapTransform view, const Grid& grid)
