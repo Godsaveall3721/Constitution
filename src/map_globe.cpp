@@ -22,7 +22,7 @@ namespace {
 constexpr double degrees = 180.0 / 3.14159265358979323846;
 constexpr int overviewWidth = 3072;
 constexpr QRectF worldBounds(-globeAtlasWidth / 2, -globeAtlasHeight / 2, globeAtlasWidth, globeAtlasHeight);
-constexpr double maximumZoom = 8.0;
+constexpr double maximumZoom = 2048.0;
 constexpr double detailDensity = 2.0;
 constexpr double detailTexturePixelBudget = 6000000;
 constexpr double movingPixelBudget = 600000;
@@ -425,8 +425,8 @@ void MapGlobe::centerOn(MapPoint reference)
 void MapGlobe::fit(const QRectF& bounds)
 {
     centerOn({bounds.center().x(), bounds.center().y()});
-    const double angularRadius = qBound(1.0, qMax(bounds.width(), bounds.height()) * 0.65, 90.0) / degrees;
-    zoom_ = qMin(maximumZoom, 1 / std::sin(angularRadius));
+    const double angularRadius = qBound(0.0, qMax(bounds.width(), bounds.height()) * 0.65, 90.0) / degrees;
+    zoom_ = 1.0 / qMax(1.0 / maximumZoom, std::sin(angularRadius));
 }
 
 QPointF MapGlobe::midpoint() const
@@ -581,14 +581,16 @@ void MapGlobe::paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays
     const auto view = map_globe_projection({center_.x(), center_.y()});
     const auto sun = map_globe_direction(view, map_solar_position(elapsedDays, 12 * sim::daysPerMonth));
     painter.setRenderHint(QPainter::Antialiasing);
-    const double atmosphere = distance + 8;
-    QRadialGradient halo(center, atmosphere);
-    halo.setColorAt(0, Qt::transparent);
-    halo.setColorAt((distance - 1) / atmosphere, QColor(94, 160, 211, 48));
-    halo.setColorAt(1, Qt::transparent);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(halo);
-    painter.drawEllipse(center, atmosphere, atmosphere);
+    if (distance <= std::hypot(center.x(), center.y()) + 1) {
+        const double atmosphere = distance + 8;
+        QRadialGradient halo(center, atmosphere);
+        halo.setColorAt(0, Qt::transparent);
+        halo.setColorAt((distance - 1) / atmosphere, QColor(94, 160, 211, 48));
+        halo.setColorAt(1, Qt::transparent);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(halo);
+        painter.drawEllipse(center, atmosphere, atmosphere);
+    }
     const auto drawSun = [&] { paintSun(painter, center, distance, widget_.rect(), sun, contrast, blackHoleSun); };
     if (sun.depth < 0)
         drawSun();

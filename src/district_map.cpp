@@ -15,6 +15,7 @@
 #include <QSet>
 #include <QToolTip>
 #include <QTransform>
+#include <QtMath>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -580,7 +581,9 @@ const DistrictMapArea* DistrictMap::boundaryAt(const QPointF& pixel) const
     const auto location = *hit;
     const auto position = pixelPoint(location);
     using Kind = DistrictMapArea::Kind;
-    const double margin = globe_ ? 172.0 / globe_->radius() : 3 / transform.scale;
+    constexpr double edgeHitPixels = 6;
+    const double margin = globe_ ? qRadiansToDegrees(edgeHitPixels / globe_->radius())
+                                 : edgeHitPixels / transform.scale;
     const auto layerHit = [&](Layer layer, bool allowNearby) {
         const DistrictMapArea* found = nullptr;
         const DistrictMapArea* nearEdge = nullptr;
