@@ -50,8 +50,13 @@ bool checkOverviewLayout(Desk& desk)
             QApplication::processEvents();
             QStringList visibleFlags;
             for (const auto* flag : flags) {
-                if (flag->isVisible())
-                    visibleFlags.append(flag->accessibleName());
+                if (!flag->isVisible())
+                    continue;
+                if (!flag->parentWidget()->rect().contains(flag->geometry())) {
+                    qWarning("Banner flag is clipped at width %d: %s", width, qPrintable(flag->accessibleName()));
+                    return false;
+                }
+                visibleFlags.append(flag->accessibleName());
             }
             QStringList expectedFlags{QStringLiteral("联邦同盟旗帜")};
             if (!state.isEmpty())
@@ -105,7 +110,7 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("FederalUnion"));
     app.setApplicationName(QStringLiteral("Constitution"));
-    app.setApplicationDisplayName(QStringLiteral("联邦同盟 · 宪法工作台"));
+    app.setApplicationDisplayName(QStringLiteral("宪政工作台"));
     QFont font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
     font.setPointSize(11);
     app.setFont(font);

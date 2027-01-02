@@ -25,12 +25,15 @@ enum class Symbol {
 };
 
 using OpenSymbol = std::function<void(Symbol)>;
+using OpenArtwork = std::function<void(const QPixmap&, const QString&)>;
 
 bool isFederalSymbol(Symbol symbol);
 QPixmap artworkThumbnail(const QPixmap& artwork, const QSize& size);
+QPixmap symbolArtwork(Symbol symbol);
 QPixmap symbolThumbnail(Symbol symbol, const QSize& size);
 QWidget* symbolPreviews(std::initializer_list<Symbol> symbols, const OpenSymbol& open);
-QWidget* flagPreviewCard(const QPixmap& image, const QString& title);
+QWidget* flagPreviewCard(const QPixmap& image, const QString& title, const OpenArtwork& open);
+QWidget* artworkPreviewPage(const std::function<void()>& back, OpenArtwork& show);
 bool validateSymbolResources();
 
 class SymbolsPage : public QWidget {

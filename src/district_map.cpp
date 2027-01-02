@@ -1,5 +1,6 @@
 #include "district_map.h"
 #include "map_atlas.h"
+#include "map_globe.h"
 #include "map_svg.h"
 #include "map_tiles.h"
 
@@ -272,6 +273,21 @@ void DistrictMap::setLayer(Layer layer)
     layer_ = layer;
     scope_ = scopeFor(selected_);
     tileSceneDirty_ = true;
+    if (globe_ && scope_.isEmpty())
+        update();
+    else
+        resetView();
+}
+
+void DistrictMap::setGlobeEnabled(bool enabled)
+{
+    if (enabled == bool(globe_))
+        return;
+    if (enabled)
+        globe_ = std::make_unique<MapGlobe>(*this);
+    else
+        globe_.reset();
+    tileSceneDirty_ = true;
     resetView();
 }
 
@@ -283,8 +299,12 @@ QRectF DistrictMap::viewBounds() const
 
 void DistrictMap::resetView()
 {
-    zoom_ = 1.0;
-    center_ = viewBounds().center();
+    if (globe_)
+        globe_->reset();
+    else {
+        zoom_ = 1.0;
+        center_ = viewBounds().center();
+    }
     hovered_.clear();
     const auto scope = boundaries_.constFind(scope_);
     if (scope != boundaries_.cend())
@@ -299,9 +319,19 @@ MapTransform DistrictMap::mapTransform() const
     return map_transform(width(), height(), bounds.width(), bounds.height(), coordinates(center_), zoom_);
 }
 
+std::optional<QPointF> DistrictMap::viewPosition(const QPointF& point) const
+{
+    if (globe_)
+        return globe_->project(coordinates(point));
+    return pixelPoint(map_project(mapTransform(), coordinates(point)));
+}
+
 void DistrictMap::moveCenter(const QPointF& point)
 {
-    center_ = QPointF(qBound(-180.0, point.x(), 180.0), qBound(-90.0, point.y(), 90.0));
+    if (globe_)
+        globe_->centerOn(coordinates(point));
+    else
+        center_ = QPointF(qBound(-180.0, point.x(), 180.0), qBound(-90.0, point.y(), 90.0));
     update();
 }
 
@@ -321,9 +351,10 @@ void DistrictMap::setSelected(const QString& id)
             } else if (area.kind == DistrictMapArea::Kind::FederalGroup
                        || area.kind == DistrictMapArea::Kind::FederalDistrict) {
                 fitSelected();
-            } else if (!QRectF(rect()).adjusted(20, 20, -20, -20)
-                           .contains(pixelPoint(map_project(mapTransform(), coordinates(area.center))))) {
-                moveCenter(area.center);
+            } else {
+                const auto position = viewPosition(area.center);
+                if (!position || !QRectF(rect()).adjusted(20, 20, -20, -20).contains(*position))
+                    moveCenter(area.center);
             }
         }
     }
@@ -377,6 +408,11 @@ bool DistrictMap::onLayer(const DistrictMapArea& area) const
 
 void DistrictMap::fitBounds(const QRectF& bounds)
 {
+    if (globe_) {
+        globe_->fit(bounds);
+        update();
+        return;
+    }
     const auto world = viewBounds();
     const auto fit = map_transform(width(), height(), qMax(0.0001, bounds.width() * 1.16),
                                    qMax(0.0001, bounds.height() * 1.16), {}, 1.0);
@@ -394,6 +430,11 @@ void DistrictMap::fitSelected()
 
 void DistrictMap::zoomAt(double factor, const QPointF& pixel)
 {
+    if (globe_) {
+        globe_->zoomAt(factor, pixel);
+        update();
+        return;
+    }
     const auto anchor = pixelPoint(map_unproject(mapTransform(), coordinates(pixel)));
     zoom_ = qBound(0.8, zoom_ * factor, 65536.0);
     moveCenter(center_ + anchor - pixelPoint(map_unproject(mapTransform(), coordinates(pixel))));
@@ -405,10 +446,14 @@ void DistrictMap::zoomOut() { zoomAt(1.0 / 1.3, QRectF(rect()).center()); }
 const DistrictMapArea* DistrictMap::boundaryAt(const QPointF& pixel) const
 {
     const auto transform = mapTransform();
-    const auto location = map_unproject(transform, coordinates(pixel));
+    const auto hit = globe_ ? globe_->unproject(pixel)
+        : std::optional<MapPoint>(map_unproject(transform, coordinates(pixel)));
+    if (!hit)
+        return nullptr;
+    const auto location = *hit;
     const auto position = pixelPoint(location);
     using Kind = DistrictMapArea::Kind;
-    const double margin = 3 / transform.scale;
+    const double margin = globe_ ? 172.0 / globe_->radius() : 3 / transform.scale;
     const auto layerHit = [&](Layer layer, bool allowNearby) {
         const DistrictMapArea* found = nullptr;
         const DistrictMapArea* nearEdge = nullptr;
@@ -525,7 +570,11 @@ void DistrictMap::rebuildTileScene()
             scene.add(boundaries_.value(area.id).outline, MAP_ATLAS_DISTRICT, MAP_ATLAS_NORMAL, area.color);
         }
     }
-    tiles_->setScene(std::move(scene));
+    const auto snapshot = std::make_shared<const MapTileScene>(std::move(scene));
+    if (globe_)
+        globe_->setScene(snapshot);
+    else
+        tiles_->setScene(snapshot);
     tileSceneDirty_ = false;
 }
 
@@ -536,10 +585,13 @@ void DistrictMap::paintEvent(QPaintEvent*)
 
     QPainter painter(this);
     const auto map = mapTransform();
-    tiles_->paint(painter, rect(), map, devicePixelRatioF());
+    if (globe_)
+        globe_->paint(painter);
+    else
+        tiles_->paint(painter, rect(), map, devicePixelRatioF());
 
     painter.setRenderHint(QPainter::Antialiasing);
-    if (!dragging_ && !hovered_.isEmpty() && hovered_ != selected_) {
+    if (!globe_ && !dragging_ && !hovered_.isEmpty() && hovered_ != selected_) {
         const auto boundary = boundaries_.constFind(hovered_);
         if (boundary != boundaries_.cend()) {
             painter.setWorldTransform(QTransform(map.scale, 0, 0, map.scale, map.offset_x, map.offset_y));
@@ -552,9 +604,10 @@ void DistrictMap::paintEvent(QPaintEvent*)
         }
     }
 
-    if (active_) {
-        const auto position = pixelPoint(map_project(map, coordinates(active_->center)));
-        if (QRectF(rect()).contains(position)) {
+    if (active_ && (!globe_ || active_->kind != DistrictMapArea::Kind::FederalGroup)) {
+        const auto marker = viewPosition(active_->center);
+        if (marker && QRectF(rect()).contains(*marker)) {
+            const auto position = *marker;
             const auto metrics = painter.fontMetrics();
             const int labelWidth = qMin(metrics.horizontalAdvance(active_->name) + 14, qMax(1, width() - 8));
             const int labelHeight = metrics.height() + 6;
@@ -605,9 +658,14 @@ void DistrictMap::mouseMoveEvent(QMouseEvent* event)
     if (dragging_ || (event->pos() - press_).manhattanLength() >= QApplication::startDragDistance()) {
         dragging_ = true;
         setCursor(Qt::ClosedHandCursor);
-        const auto transform = mapTransform();
-        moveCenter(center_ + pixelPoint(map_unproject(transform, coordinates(previous_)))
-                           - pixelPoint(map_unproject(transform, coordinates(event->pos()))));
+        if (globe_) {
+            globe_->rotate(event->pos() - previous_);
+            update();
+        } else {
+            const auto transform = mapTransform();
+            moveCenter(center_ + pixelPoint(map_unproject(transform, coordinates(previous_)))
+                               - pixelPoint(map_unproject(transform, coordinates(event->pos()))));
+        }
         previous_ = event->pos();
     }
     event->accept();

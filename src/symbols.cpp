@@ -1,4 +1,5 @@
 #include "symbols.h"
+#include "cloth_flag.h"
 
 #include <QFile>
 #include <QDialog>
@@ -15,6 +16,8 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSaveFile>
+#include <QShortcut>
+#include <QStackedWidget>
 #include <QScrollArea>
 #include <QTextBrowser>
 #include <QToolButton>
@@ -166,9 +169,14 @@ QPixmap artworkThumbnail(const QPixmap& artwork, const QSize& size)
     return visibleArtwork(artwork).scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 
+QPixmap symbolArtwork(Symbol symbol)
+{
+    return QPixmap(resourcePath(symbol));
+}
+
 QPixmap symbolThumbnail(Symbol symbol, const QSize& size)
 {
-    return artworkThumbnail(QPixmap(resourcePath(symbol)), size);
+    return artworkThumbnail(symbolArtwork(symbol), size);
 }
 
 QWidget* symbolPreviews(std::initializer_list<Symbol> symbols, const OpenSymbol& open)
@@ -185,30 +193,64 @@ QWidget* symbolPreviews(std::initializer_list<Symbol> symbols, const OpenSymbol&
     return strip;
 }
 
-QWidget* flagPreviewCard(const QPixmap& image, const QString& title)
+QWidget* flagPreviewCard(const QPixmap& image, const QString& title, const OpenArtwork& open)
 {
     auto* button = symbolCard(artworkThumbnail(image, QSize(192, 96)), title);
-    QObject::connect(button, &QToolButton::clicked, button, [=] {
-        auto* dialog = new QDialog(button);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle(title);
-        auto* layout = new QVBoxLayout(dialog);
-        auto* preview = new SymbolPreview(dialog);
-        preview->setImage(image, title);
-        layout->addWidget(preview, 1);
-        auto* controls = new QHBoxLayout;
-        auto* fit = new QPushButton(QStringLiteral("适应窗口"));
-        auto* original = new QPushButton(QStringLiteral("原始像素"));
-        controls->addWidget(fit);
-        controls->addWidget(original);
-        controls->addStretch();
-        layout->addLayout(controls);
-        QObject::connect(fit, &QPushButton::clicked, preview, [=] { preview->setOriginalSize(false); });
-        QObject::connect(original, &QPushButton::clicked, preview, [=] { preview->setOriginalSize(true); });
-        dialog->resize(720, 540);
-        dialog->show();
-    });
+    button->setToolTip(QStringLiteral("放大预览 %1").arg(title));
+    QObject::connect(button, &QToolButton::clicked, button, [open, image, title] { open(image, title); });
     return button;
+}
+
+QWidget* artworkPreviewPage(const std::function<void()>& back, OpenArtwork& show)
+{
+    auto* page = new QWidget;
+    page->setObjectName("bannerArtworkPreview");
+    auto* layout = new QVBoxLayout(page);
+    auto* header = new QHBoxLayout;
+    auto* title = new QLabel;
+    title->setObjectName("pageTitle");
+    title->setWordWrap(true);
+    auto* close = new QPushButton(QStringLiteral("返回页面"));
+    header->addWidget(title, 1);
+    header->addWidget(close);
+    layout->addLayout(header);
+    auto* views = new QStackedWidget(page);
+    auto* flag = new ClothFlag({}, views);
+    views->addWidget(flag);
+
+    auto* preview = new SymbolPreview(page);
+    preview->setOriginalSize(true);
+    views->addWidget(preview);
+    layout->addWidget(views, 1);
+
+    auto* controls = new QHBoxLayout;
+    auto* animate = new QPushButton(QStringLiteral("飘动预览"));
+    auto* original = new QPushButton(QStringLiteral("原始像素"));
+    animate->setEnabled(false);
+    controls->addWidget(animate);
+    controls->addWidget(original);
+    controls->addStretch();
+    layout->addLayout(controls);
+    QObject::connect(close, &QPushButton::clicked, page, back);
+    QObject::connect(animate, &QPushButton::clicked, views, [views, flag] { views->setCurrentWidget(flag); });
+    QObject::connect(original, &QPushButton::clicked, views, [views, preview] { views->setCurrentWidget(preview); });
+    QObject::connect(views, &QStackedWidget::currentChanged, page, [=] {
+        const bool animated = views->currentWidget() == flag;
+        animate->setEnabled(!animated);
+        original->setEnabled(animated);
+    });
+    auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), page);
+    escape->setContext(Qt::WidgetWithChildrenShortcut);
+    QObject::connect(escape, &QShortcut::activated, page, back);
+    show = [=](const QPixmap& image, const QString& name) {
+        title->setText(name);
+        flag->setAccessibleName(name);
+        flag->setArtwork(visibleArtwork(image));
+        preview->setImage(image, name);
+        views->setCurrentWidget(flag);
+        close->setFocus();
+    };
+    return page;
 }
 
 bool validateSymbolResources()

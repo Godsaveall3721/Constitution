@@ -17,6 +17,7 @@ class ClothFlag final : public QWidget {
 public:
     explicit ClothFlag(const QPixmap& flag, QWidget* parent = nullptr);
     ~ClothFlag() override;
+    void setArtwork(const QPixmap& flag);
 
 protected:
     void showEvent(QShowEvent* event) override;

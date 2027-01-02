@@ -14,7 +14,6 @@ namespace {
 
 constexpr int tileSize = 320;
 constexpr int padding = 4;
-constexpr QRgb sea = 0xffe1edf4u;
 
 } // namespace
 
@@ -68,10 +67,10 @@ void MapTileCache::advanceGrid(double scale, qreal pixelRatio)
     current_ = {scale, pixelRatio, {}};
 }
 
-void MapTileCache::setScene(MapTileScene scene)
+void MapTileCache::setScene(std::shared_ptr<const MapTileScene> scene)
 {
     advanceGrid(current_.scale, current_.pixelRatio);
-    scene_ = std::make_shared<const MapTileScene>(std::move(scene));
+    scene_ = std::move(scene);
 }
 
 void MapTileCache::drawGrid(QPainter& painter, const QRect& rect, MapTransform view, const Grid& grid)
@@ -94,7 +93,7 @@ void MapTileCache::drawGrid(QPainter& painter, const QRect& rect, MapTransform v
 
 void MapTileCache::paint(QPainter& painter, const QRect& rect, MapTransform view, qreal pixelRatio)
 {
-    painter.fillRect(rect, QColor::fromRgb(sea));
+    painter.fillRect(rect, QColor::fromRgb(atlasSea));
     if (!scene_ || !rect.isValid())
         return;
     if (current_.scale != view.scale || current_.pixelRatio != pixelRatio)
@@ -181,7 +180,7 @@ QImage MapTileCache::rasterize(const MapTileScene& scene, Tile tile, double scal
     if (image.isNull())
         return image;
     image.setDevicePixelRatio(pixelRatio);
-    image.fill(sea);
+    image.fill(atlasSea);
 
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -190,6 +189,14 @@ QImage MapTileCache::rasterize(const MapTileScene& scene, Tile tile, double scal
     painter.setWorldTransform(QTransform(scale, 0, 0, scale, -x, -y));
     const MapBounds viewport{x / scale, y / scale, (x + width / pixelRatio) / scale,
                              (y + width / pixelRatio) / scale};
+    paintAtlasScene(painter, scene, viewport, obsolete);
+    painter.end();
+    return image;
+}
+
+void paintAtlasScene(QPainter& painter, const MapTileScene& scene, MapBounds viewport,
+                     const std::atomic_bool& obsolete)
+{
     struct Context {
         QPainter& painter;
         const MapTileScene& scene;
@@ -213,6 +220,4 @@ QImage MapTileCache::rasterize(const MapTileScene& scene, Tile tile, double scal
                 detach(*exterior);
             paintAtlasPath(context.painter, path, style, exterior);
         }, &context);
-    painter.end();
-    return image;
 }

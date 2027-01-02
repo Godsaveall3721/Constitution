@@ -78,6 +78,20 @@ int main(void)
         fputs("Source projection failed.\n", stderr);
         return 1;
     }
+    const MapPoint pacific{184.0, -13.2}; // West of the date line, east of the atlas seam.
+    const MapPoint source = map_reference_project(pacific.x, pacific.y);
+    const auto globe = map_globe_projection({171.0, 12.0});
+    MapPoint disc;
+    MapPoint geographic;
+    if (map_distance_squared(map_reference_unproject(source), pacific) > 1e-10
+        || !map_globe_project(globe, {-176.0, -13.2}, &disc)
+        || !map_globe_unproject(globe, disc, &geographic)
+        || map_distance_squared(geographic, pacific) > 1e-10
+        || map_globe_project(globe, {-9.0, -12.0}, &disc)
+        || map_globe_unproject(globe, {1.01, 0}, &geographic)) {
+        fputs("Globe projection failed to wrap longitude or clip the back hemisphere.\n", stderr);
+        return 1;
+    }
     MapSvgShape shape;
     const int loaded = map_svg_read_path("M0 0H10v10H0z m2,2 6e0 0v6h-6z", &shape);
     const int correct = loaded && shape.ring_count == 2 && shape.point_count == 8

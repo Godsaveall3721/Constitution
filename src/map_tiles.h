@@ -16,6 +16,8 @@
 class QPainter;
 class QWidget;
 
+inline constexpr QRgb atlasSea = 0xffe1edf4u;
+
 struct MapTileScene {
     QVector<MapAtlasFeature> features;
     QVector<QPainterPath> paths;
@@ -29,12 +31,15 @@ void paintAtlasPath(QPainter& painter, const QPainterPath& path, MapAtlasStyle s
                     const std::optional<QPainterPath>& exterior = {});
 
 // The widget composites images. Pool workers rasterize independent images from the same scene.
+void paintAtlasScene(QPainter& painter, const MapTileScene& scene, MapBounds viewport,
+                     const std::atomic_bool& obsolete);
+
 class MapTileCache {
 public:
     explicit MapTileCache(QWidget& widget);
     ~MapTileCache();
 
-    void setScene(MapTileScene scene);
+    void setScene(std::shared_ptr<const MapTileScene> scene);
     void paint(QPainter& painter, const QRect& rect, MapTransform view, qreal pixelRatio);
 
 private:

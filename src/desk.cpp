@@ -512,6 +512,9 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     auto* mapControls = new QHBoxLayout;
     auto* layer = new QComboBox;
     layer->setAccessibleName(QStringLiteral("地图范围"));
+    auto* globe = new QPushButton(QStringLiteral("地球仪"));
+    globe->setObjectName("globeToggle");
+    globe->setCheckable(true);
     layer->addItems({QStringLiteral("联邦与海外属地"), QStringLiteral("理想国大区"), QStringLiteral("省与广域市"),
                      QStringLiteral("省区"), QStringLiteral("公社"), QStringLiteral("现实参考区划")});
     auto* zoomOut = new QPushButton(QStringLiteral("−"));
@@ -522,6 +525,7 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     auto* fit = new QPushButton(QStringLiteral("定位选区"));
     auto* drill = new QPushButton(QStringLiteral("下级地图"));
     mapControls->addWidget(layer, 1);
+    mapControls->addWidget(globe);
     mapControls->addWidget(drill);
     mapControls->addWidget(zoomOut);
     mapControls->addWidget(zoomIn);
@@ -529,7 +533,14 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
     mapControls->addWidget(reset);
     mapLayout->addLayout(mapControls);
     auto* map = new DistrictMap(data.basemap, data.boundaries, data.mapAreas, selectDistrict);
-    map->setToolTip(QStringLiteral("滚轮缩放，拖动平移，点击区域内部或边界查看区划。"));
+    const auto flatHelp = QStringLiteral("滚轮缩放，拖动平移，点击区域查看区划。");
+    map->setToolTip(flatHelp);
+    globe->setToolTip(QStringLiteral("切换地球仪视图"));
+    QObject::connect(globe, &QPushButton::toggled, map, [map, globe, flatHelp](bool enabled) {
+        map->setGlobeEnabled(enabled);
+        globe->setText(enabled ? QStringLiteral("平面地图") : QStringLiteral("地球仪"));
+        map->setToolTip(enabled ? QStringLiteral("拖动旋转地球，滚轮缩放，点击区域查看区划。") : flatHelp);
+    });
     mapLayout->addWidget(map, 1);
     const QStringList legends{
         QStringLiteral("Wikimedia 世界区划 · 按联邦辖区着色"),
@@ -687,6 +698,7 @@ QWidget* makeDistrictPage(const DistrictData& data, DistrictMap::Select& selectD
             core->setExpanded(true);
         tree->setCurrentItem(unionNode);
     }
+    globe->setChecked(true);
     return page;
 }
 
@@ -1472,21 +1484,28 @@ QWidget* makeJournal(Save& save)
     return page;
 }
 
-QWidget* flagMount(const QPixmap& artwork, const QString& name)
+QWidget* flagMount(const QPixmap& artwork, const QString& name, const std::function<void()>& preview)
 {
-    auto* mount = new QWidget;
+    auto* mount = new QPushButton;
     mount->setObjectName("bannerFlagMount");
-    mount->setToolTip(name);
-    mount->setAttribute(Qt::WA_StyledBackground);
+    const auto description = QStringLiteral("放大预览 %1").arg(name);
+    mount->setToolTip(description);
+    mount->setAccessibleName(description);
+    mount->setCursor(Qt::PointingHandCursor);
+    mount->setEnabled(!artwork.isNull());
+    QObject::connect(mount, &QPushButton::clicked, mount, preview);
     auto* mountLayout = new QHBoxLayout(mount);
     mountLayout->setContentsMargins(4, 2, 6, 4);
+    mountLayout->setSizeConstraint(QLayout::SetFixedSize);
     auto* image = new ClothFlag(artwork, mount);
+    image->setFixedSize(104, 64);
     image->setAccessibleName(name);
     mountLayout->addWidget(image);
     return mount;
 }
 
-QWidget* flag(const QPixmap& artwork, const QString& title, const QString& subtitle)
+QWidget* flag(const QPixmap& artwork, const QString& title, const QString& subtitle,
+              const std::function<void()>& preview)
 {
     auto* card = new QWidget;
     auto* layout = new QHBoxLayout(card);
@@ -1502,7 +1521,7 @@ QWidget* flag(const QPixmap& artwork, const QString& title, const QString& subti
     identity->addWidget(name);
     identity->addWidget(label(subtitle, "muted"));
     identity->addStretch();
-    layout->addWidget(flagMount(artwork, title + QStringLiteral("旗帜")), 0, Qt::AlignVCenter);
+    layout->addWidget(flagMount(artwork, title + QStringLiteral("旗帜"), preview), 0, Qt::AlignVCenter);
     layout->addWidget(copy, 1);
     return card;
 }
@@ -1537,7 +1556,7 @@ bool validateData(const DistrictData& data, const QVector<Clause>& clauses,
 
 Desk::Desk()
 {
-    setWindowTitle(QStringLiteral("联邦同盟 · 宪法工作台"));
+    setWindowTitle(QStringLiteral("宪政工作台"));
     resize(1150, 855);
     setMinimumSize(760, 620);
 
@@ -1546,13 +1565,39 @@ Desk::Desk()
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(22, 16, 22, 18);
     layout->setSpacing(13);
+    auto* navigation = new QTreeWidget;
+    auto* decks = new QStackedWidget;
+    const auto returnToPage = [navigation, decks] {
+        const auto* current = navigation->currentItem();
+        if (current && current->data(0, payloadRole).isValid()) {
+            decks->setCurrentIndex(current->data(0, payloadRole).toInt());
+            navigation->setFocus();
+        }
+    };
+    OpenArtwork showArtwork;
+    auto* artworkPage = artworkPreviewPage(returnToPage, showArtwork);
+    decks->addWidget(artworkPage);
+    const OpenArtwork openArtwork = [decks, artworkPage, showArtwork](const QPixmap& image, const QString& name) {
+        if (image.isNull())
+            return;
+        decks->setCurrentWidget(artworkPage);
+        showArtwork(image, name);
+    };
+    QObject::connect(navigation, &QTreeWidget::itemClicked, this, [=] {
+        if (decks->currentWidget() == artworkPage)
+            returnToPage();
+    });
+    const auto previewSymbol = [openArtwork](Symbol symbol, const QString& name) {
+        return [openArtwork, symbol, name] { openArtwork(symbolArtwork(symbol), name); };
+    };
     auto* banner = new QWidget;
     banner->setObjectName("banner");
     auto* identity = new QHBoxLayout(banner);
     identity->setContentsMargins(18, 9, 18, 9);
     identity->setSpacing(20);
     identity->addWidget(flag(symbolThumbnail(Symbol::FederalFlag, QSize(312, 208)),
-        QStringLiteral("联邦同盟"), QStringLiteral("Federal Union · 罗马")), 1);
+        QStringLiteral("联邦同盟"), QStringLiteral("Federal Union · 罗马"),
+        previewSymbol(Symbol::FederalFlag, QStringLiteral("联邦同盟旗帜"))), 1);
     const auto addDivider = [banner, identity] {
         auto* divider = new QWidget(banner);
         divider->setObjectName("bannerDivider");
@@ -1564,12 +1609,14 @@ Desk::Desk()
     auto* stateDivider = addDivider();
     auto* stateBanners = new QStackedWidget;
     const int republicBanner = stateBanners->addWidget(flag(symbolThumbnail(Symbol::RepublicFlag, QSize(312, 208)),
-        QStringLiteral("理想国"), QStringLiteral("加盟州 · The Republic · 雅典")));
+        QStringLiteral("理想国"), QStringLiteral("加盟州 · The Republic · 雅典"),
+        previewSymbol(Symbol::RepublicFlag, QStringLiteral("理想国州旗"))));
     identity->addWidget(stateBanners, 1);
     auto* officeDivider = addDivider();
     auto* officeBanners = new QStackedWidget;
-    const auto addOfficeFlag = [officeBanners](Symbol symbol, const QString& name) {
-        return officeBanners->addWidget(flagMount(symbolThumbnail(symbol, QSize(312, 208)), name));
+    const auto addOfficeFlag = [officeBanners, previewSymbol](Symbol symbol, const QString& name) {
+        return officeBanners->addWidget(flagMount(symbolThumbnail(symbol, QSize(312, 208)), name,
+                                                previewSymbol(symbol, name)));
     };
     const int federalPresidentBanner = addOfficeFlag(Symbol::FederalPresidentFlag, QStringLiteral("联邦总统旗帜"));
     const int republicPresidentBanner = addOfficeFlag(Symbol::RepublicPresidentFlag, QStringLiteral("州总统旗帜"));
@@ -1578,13 +1625,11 @@ Desk::Desk()
     identity->addWidget(officeBanners, 0, Qt::AlignVCenter);
     layout->addWidget(banner);
     auto* desk = new QSplitter;
-    auto* navigation = new QTreeWidget;
     navigation->setObjectName("navigation");
     navigation->setHeaderHidden(true);
     navigation->setMinimumWidth(197);
     navigation->setIndentation(16);
     navigation->setAnimated(false);
-    auto* decks = new QStackedWidget;
     desk->addWidget(navigation);
     desk->addWidget(decks);
     desk->setSizes({230, 880});
@@ -1767,10 +1812,12 @@ Desk::Desk()
         const auto basename = QString(directory).replace('_', '-');
         const QPixmap flagImage(QString(resource) + "assets/" + directory + '/' + basename + "-flag.png");
         const auto seat = displayValue(reference.value(1));
+        const auto flagTitle = name + QStringLiteral("州旗");
         const int stateBanner = stateBanners->addWidget(flag(artworkThumbnail(flagImage, QSize(312, 208)),
-            name, QStringLiteral("加盟州 · 驻地 %1").arg(seat)));
+            name, QStringLiteral("加盟州 · 驻地 %1").arg(seat),
+            [openArtwork, flagImage, flagTitle] { openArtwork(flagImage, flagTitle); }));
         if (!flagImage.isNull())
-            details->addWidget(flagPreviewCard(flagImage, name + QStringLiteral("州旗")), 0, Qt::AlignLeft);
+            details->addWidget(flagPreviewCard(flagImage, flagTitle, openArtwork), 0, Qt::AlignLeft);
 
         auto* basic = new QGroupBox(QStringLiteral("基本信息"));
         basic->setObjectName("overviewInfo");
@@ -1884,11 +1931,13 @@ Desk::Desk()
         QWidget#banner { background: #162b54; border: 1px solid #c7a24b; border-radius: 9px; }
         QWidget#banner QLabel { color: #f4f2ec; }
         QWidget#bannerDivider { background: #697c98; }
-        QWidget#bannerFlagMount {
+        QPushButton#bannerFlagMount {
+            padding: 0;
             background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1, stop: 0 #8191a8, stop: 1 #566b86);
             border: 1px solid #95a5b9;
             border-radius: 6px;
         }
+        QPushButton#bannerFlagMount:hover, QPushButton#bannerFlagMount:focus { border-color: #f0d494; }
         QLabel#identity { font-size: 20pt; font-weight: 700; }
         QLabel#pageTitle { font-size: 17pt; font-weight: 700; }
         QLabel#symbolTitle { font-size: 14pt; font-weight: 700; }

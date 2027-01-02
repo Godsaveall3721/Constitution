@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 
+class MapGlobe;
 class MapTileCache;
 
 struct DistrictMapArea {
@@ -58,6 +59,7 @@ public:
     ~DistrictMap() override;
     static Layer layerFor(DistrictMapArea::Kind kind);
     void setLayer(Layer layer);
+    void setGlobeEnabled(bool enabled);
     void setSelected(const QString& id);
     void showChildren(const QString& id, Layer layer);
     void resetView();
@@ -77,6 +79,7 @@ private:
     void rebuildTileScene();
     QRectF viewBounds() const;
     MapTransform mapTransform() const;
+    std::optional<QPointF> viewPosition(const QPointF& point) const;
     bool onLayer(const DistrictMapArea& area) const;
     bool within(const QString& id, const QString& parent) const;
     QString scopeFor(const QString& id) const;
@@ -102,6 +105,7 @@ private:
     bool tileSceneDirty_ = true;
     const DistrictMapArea* active_ = nullptr;
     std::unique_ptr<MapTileCache> tiles_;
+    std::unique_ptr<MapGlobe> globe_;
 };
 
 bool readDistrictAtlas(DistrictBasemap& basemap, QMap<QString, DistrictBoundary>& boundaries,

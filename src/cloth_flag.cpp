@@ -165,14 +165,9 @@ struct ClothFlag::Simulation {
     double time = 0.0;
 };
 
-ClothFlag::ClothFlag(const QPixmap& flag, QWidget* parent)
-    : QWidget(parent),
-      texture_(flag.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied)),
-      cloth_(std::make_unique<Simulation>(flag.isNull() ? 2.0f / 3.0f
-                                      : static_cast<float>(flag.height()) / flag.width()))
+ClothFlag::ClothFlag(const QPixmap& flag, QWidget* parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("clothFlag"));
-    setFixedSize(104, 64);
     setAttribute(Qt::WA_TransparentForMouseEvents);
     auto* shadow = new QGraphicsDropShadowEffect(this);
     shadow->setOffset(3, 4);
@@ -181,9 +176,23 @@ ClothFlag::ClothFlag(const QPixmap& flag, QWidget* parent)
     setGraphicsEffect(shadow);
     timer_.setInterval(33);
     connect(&timer_, &QTimer::timeout, this, &ClothFlag::advance);
+    setArtwork(flag);
 }
 
 ClothFlag::~ClothFlag() = default;
+
+void ClothFlag::setArtwork(const QPixmap& flag)
+{
+    timer_.stop();
+    texture_ = flag.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    cloth_ = flag.isNull() ? nullptr : std::make_unique<Simulation>(float(flag.height()) / flag.width());
+    pendingTime_ = 0.0;
+    if (cloth_ && isVisible()) {
+        clock_.start();
+        timer_.start();
+    }
+    update();
+}
 
 void ClothFlag::showEvent(QShowEvent* event)
 {
@@ -227,8 +236,11 @@ void ClothFlag::paintEvent(QPaintEvent*)
 
 void ClothFlag::render()
 {
-    const qreal sampling = std::max<qreal>(2.0, devicePixelRatioF());
-    const QSize extent = size() * sampling;
+    // Bound per-frame raster work for a large or high-DPI preview.
+    constexpr double rasterBudget = 420000.0;
+    const double canvasPixels = std::max(1.0, double(width()) * height());
+    const qreal sampling = std::min(std::max<qreal>(2.0, devicePixelRatioF()), std::sqrt(rasterBudget / canvasPixels));
+    const QSize extent = (size() * sampling).expandedTo(QSize(1, 1));
     if (frame_.size() != extent) {
         frame_ = QImage(extent, QImage::Format_ARGB32_Premultiplied);
         depth_.resize(static_cast<std::size_t>(extent.width()) * extent.height());
