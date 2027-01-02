@@ -726,7 +726,8 @@ void DistrictMap::paintMap(QPainter& painter, MapGlobeSurface* gpu)
         const double fraction = campaignMillisecondsPerDay_ > 0
             ? qMin(1.0, campaignDayFraction_ + campaignClockSync_.elapsed() / double(campaignMillisecondsPerDay_))
             : campaignDayFraction_;
-        globe_->paint(painter, gpu, campaignDay_ + fraction, daylightContrast_, blackHoleSun_);
+        globe_->paint(painter, gpu, campaignDay_ + fraction, daylightContrast_, blackHoleSun_,
+                      dragging_ || campaignMillisecondsPerDay_ > 0);
     } else {
         tiles_->paint(painter, rect(), map, devicePixelRatioF());
     }

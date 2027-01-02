@@ -20,10 +20,13 @@
 namespace {
 
 constexpr double degrees = 180.0 / 3.14159265358979323846;
-constexpr int textureWidth = 5120;
-constexpr int textureHeight = 2600;
+constexpr int overviewWidth = 3072;
+constexpr QRectF worldBounds(-globeAtlasWidth / 2, -globeAtlasHeight / 2, globeAtlasWidth, globeAtlasHeight);
 constexpr double maximumZoom = 8.0;
-constexpr double framePixelBudget = 600000;
+constexpr double detailDensity = 2.0;
+constexpr double detailTexturePixelBudget = 6000000;
+constexpr double movingPixelBudget = 600000;
+constexpr double stillPixelBudget = 1600000;
 constexpr QRgb globeSea = 0xff729dbc;
 
 double smoothRamp(double from, double to, double value)
@@ -32,36 +35,46 @@ double smoothRamp(double from, double to, double value)
     return t * t * (3 - 2 * t);
 }
 
-QThreadPool& globeTexturePool()
+QThreadPool& globeTexturePool(bool detail = false)
 {
-    static const auto pool = [] {
-        auto workers = std::make_unique<QThreadPool>();
-        workers->setMaxThreadCount(1);
-        return workers;
-    }();
-    return *pool;
+    struct TexturePools {
+        QThreadPool overview;
+        QThreadPool detail;
+        TexturePools()
+        {
+            overview.setMaxThreadCount(1);
+            detail.setMaxThreadCount(1);
+        }
+    };
+    static TexturePools pools;
+    return detail ? pools.detail : pools.overview;
 }
 
-QVector<QImage> globeTextures(const MapTileScene& scene, const std::atomic_bool& obsolete, int resolutionDivisor)
+QImage rasterGlobe(const MapTileScene& scene, const std::atomic_bool& obsolete,
+                   const QRectF& bounds, double scale, double strokeScale, bool landOnly = false)
 {
     if (obsolete.load(std::memory_order_relaxed))
         return {};
-    const int width = textureWidth / resolutionDivisor;
-    const int height = textureHeight / resolutionDivisor;
-    const double scale = width / 360.0;
+    const int width = static_cast<int>(std::ceil(bounds.width() * scale));
+    const int height = static_cast<int>(std::ceil(bounds.height() * scale));
     QImage image(width, height, QImage::Format_RGBX8888);
     if (image.isNull())
         return {};
     image.fill(QColor::fromRgb(globeSea));
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.translate(width / 2.0, height / 2.0);
-    painter.scale(scale, scale);
-    const double halfHeight = height / (2 * scale);
-    paintAtlasScene(painter, scene, {-180, -halfHeight, 180, halfHeight}, obsolete,
-                    resolutionDivisor == 1 ? 2.25 : 1.0);
+    painter.scale(width / bounds.width(), height / bounds.height());
+    painter.translate(-bounds.topLeft());
+    paintAtlasScene(painter, scene, {bounds.left(), bounds.top(), bounds.right(), bounds.bottom()},
+                    obsolete, strokeScale, landOnly);
     painter.end();
+    return image;
+}
 
+QVector<QImage> globeLevels(QImage image, const std::atomic_bool& obsolete)
+{
+    if (image.isNull())
+        return {};
     QVector<QImage> levels{std::move(image)};
     while (levels.last().width() > 512 && !obsolete.load(std::memory_order_relaxed)) {
         const auto half = levels.last().scaled(levels.last().size() / 2,
@@ -71,13 +84,14 @@ QVector<QImage> globeTextures(const MapTileScene& scene, const std::atomic_bool&
     return levels;
 }
 
-QRgb sampleTexture(const QImage& texture, MapPoint point)
+QRgb sampleTexture(const QImage& texture, MapPoint point, const QRectF& bounds)
 {
     if (texture.isNull())
         return globeSea;
-    const double scale = texture.width() / 360.0;
-    const double x = qBound(0.0, texture.width() / 2.0 + point.x * scale - 0.5, texture.width() - 1.0);
-    const double y = qBound(0.0, texture.height() / 2.0 + point.y * scale - 0.5, texture.height() - 1.0);
+    const double x = qBound(0.0, (point.x - bounds.left()) * texture.width() / bounds.width() - .5,
+                            texture.width() - 1.0);
+    const double y = qBound(0.0, (point.y - bounds.top()) * texture.height() / bounds.height() - .5,
+                            texture.height() - 1.0);
     const int left = static_cast<int>(x);
     const int top = static_cast<int>(y);
     const int right = qMin(left + 1, texture.width() - 1);
@@ -188,6 +202,8 @@ struct MapGlobe::TextureJob {
     std::atomic_bool obsolete{false};
     QMutex mutex;
     QVector<QImage> ready;
+    QVector<QImage> basemap;
+    MapGlobeDetail detail;
     bool finished = false;
 };
 
@@ -195,6 +211,13 @@ MapGlobe::MapGlobe(QWidget& widget) : widget_(widget)
 {
     texturePoll_.setInterval(32);
     QObject::connect(&texturePoll_, &QTimer::timeout, &widget_, [this] { receiveTexture(); });
+    detailDelay_.setSingleShot(true);
+    detailDelay_.setInterval(125);
+    QObject::connect(&detailDelay_, &QTimer::timeout, &widget_, [this] {
+        updateDetail();
+        if (!usesAcceleratedSurface())
+            update();
+    });
     reset();
 }
 
@@ -238,57 +261,147 @@ void MapGlobe::update()
 void MapGlobe::cancelTexture()
 {
     texturePoll_.stop();
+    detailDelay_.stop();
     if (textureJob_)
         textureJob_->obsolete.store(true, std::memory_order_relaxed);
     textureJob_.reset();
+    cancelDetail();
+}
+
+void MapGlobe::cancelDetail()
+{
+    if (detailJob_)
+        detailJob_->obsolete.store(true, std::memory_order_relaxed);
+    detailJob_.reset();
 }
 
 void MapGlobe::setScene(std::shared_ptr<const MapTileScene> scene, bool replaceLayer)
 {
     cancelTexture();
-    if (replaceLayer) {
+    if (replaceLayer)
         textures_.clear();
-        frame_ = {};
-    }
+    detail_ = {};
+    detailViewRadius_ = 0;
+    frame_ = {};
+    scene_ = std::move(scene);
     const auto job = textureJob_ = std::make_shared<TextureJob>();
     // The worker owns its inputs and result. It never touches the widget or this renderer.
-    globeTexturePool().start(QRunnable::create([scene = std::move(scene), job] {
-        for (const int divisor : {2, 1}) {
-            auto levels = globeTextures(*scene, job->obsolete, divisor);
+    globeTexturePool().start(QRunnable::create([scene = scene_, job, needsBasemap = basemap_.isEmpty()] {
+        if (needsBasemap) {
+            auto levels = globeLevels(rasterGlobe(*scene, job->obsolete, worldBounds, 1280 / globeAtlasWidth, 1, true),
+                                      job->obsolete);
             if (job->obsolete.load(std::memory_order_relaxed))
                 return;
             const QMutexLocker lock(&job->mutex);
-            if (!levels.isEmpty())
-                job->ready = std::move(levels);
-            job->finished = divisor == 1;
+            job->basemap = std::move(levels);
         }
+        auto levels = globeLevels(rasterGlobe(*scene, job->obsolete, worldBounds, overviewWidth / globeAtlasWidth, 1),
+                                  job->obsolete);
+        if (job->obsolete.load(std::memory_order_relaxed))
+            return;
+        const QMutexLocker lock(&job->mutex);
+        job->ready = std::move(levels);
+        job->finished = true;
     }));
     texturePoll_.start();
 }
 
 bool MapGlobe::waitingForTexture() const
 {
-    return texturePoll_.isActive() && textures_.isEmpty();
+    return bool(textureJob_) && textures_.isEmpty();
 }
 
 void MapGlobe::receiveTexture()
 {
-    QVector<QImage> levels;
-    bool finished;
-    {
-        const QMutexLocker lock(&textureJob_->mutex);
-        levels.swap(textureJob_->ready);
-        finished = textureJob_->finished;
+    bool changed = false;
+    if (textureJob_) {
+        const auto job = textureJob_;
+        const QMutexLocker lock(&job->mutex);
+        if (!job->basemap.isEmpty()) {
+            basemap_ = std::move(job->basemap);
+            changed = true;
+        }
+        if (job->finished) {
+            if (!job->ready.isEmpty())
+                textures_ = std::move(job->ready);
+            textureJob_.reset();
+            detailDelay_.start();
+            changed = true;
+        }
     }
-    if (finished)
-        cancelTexture();
-    const bool changed = !levels.isEmpty();
+    if (detailJob_) {
+        const auto job = detailJob_;
+        const QMutexLocker lock(&job->mutex);
+        if (job->finished) {
+            if (!job->detail.image.isNull()) {
+                detail_ = std::move(job->detail);
+                changed = true;
+            }
+            detailJob_.reset();
+        }
+    }
+    if (!textureJob_ && !detailJob_)
+        texturePoll_.stop();
     if (changed) {
-        textures_ = std::move(levels);
         frame_ = {};
-    }
-    if (finished || changed)
         update();
+    }
+}
+
+void MapGlobe::updateDetail()
+{
+    const double targetScale = detailDensity * radius() * widget_.devicePixelRatioF() / degrees;
+    const double overviewScale = overviewWidth / globeAtlasWidth;
+    if (!scene_ || textureJob_ || targetScale <= overviewScale) {
+        cancelDetail();
+        return;
+    }
+
+    QRectF visible;
+    const QRectF viewport(widget_.rect());
+    bool found = false;
+    for (int y = 0; y <= 8; ++y) {
+        for (int x = 0; x <= 8; ++x) {
+            const auto point = unproject({viewport.width() * x / 8, viewport.height() * y / 8});
+            if (!point)
+                continue;
+            if (!found)
+                visible = {point->x, point->y, 0, 0};
+            visible.setCoords(qMin(visible.left(), point->x), qMin(visible.top(), point->y),
+                              qMax(visible.right(), point->x), qMax(visible.bottom(), point->y));
+            found = true;
+        }
+    }
+    if (visible.isEmpty())
+        return;
+    if (!detail_.image.isNull() && detail_.bounds.contains(visible)
+        && detail_.image.width() / detail_.bounds.width() >= targetScale * .80) {
+        cancelDetail();
+        return;
+    }
+
+    // A margin lets the same native-detail image cover small rotations and zooms.
+    const double padX = visible.width() * .18;
+    const double padY = visible.height() * .18;
+    const auto bounds = visible.adjusted(-padX, -padY, padX, padY).intersected(worldBounds);
+    if (bounds.isEmpty())
+        return;
+    const double scale = std::min({targetScale, 4096 / qMax(bounds.width(), bounds.height()),
+                                   std::sqrt(detailTexturePixelBudget / (bounds.width() * bounds.height()))});
+    if (scale <= overviewScale)
+        return;
+    cancelDetail();
+    const auto job = detailJob_ = std::make_shared<TextureJob>();
+    globeTexturePool(true).start(QRunnable::create([scene = scene_, job, bounds, scale] {
+        auto image = rasterGlobe(*scene, job->obsolete, bounds, scale, 1.55);
+        if (job->obsolete.load(std::memory_order_relaxed))
+            return;
+        const QMutexLocker lock(&job->mutex);
+        job->detail = {bounds, std::move(image)};
+        job->finished = true;
+    }));
+    if (!texturePoll_.isActive())
+        texturePoll_.start();
 }
 
 void MapGlobe::reset()
@@ -378,11 +491,30 @@ QImage MapGlobe::renderFrame(QSize size, const QRect& area, MapGlobeProjection v
     const double stepX = area.width() / (double(size.width()) * distance);
     const double stepY = area.height() / (double(size.height()) * distance);
     const double pixel = qMax(stepX, stepY);
-    const int sourceWidth = textures_.isEmpty() ? textureWidth : textures_.first().width();
-    const double texelsPerPixel = (sourceWidth / 360.0) * degrees * pixel;
-    const int lastLevel = qMax(0, static_cast<int>(textures_.size()) - 1);
+    const auto& atlas = textures_.isEmpty() ? basemap_ : textures_;
+    const int sourceWidth = atlas.isEmpty() ? overviewWidth : atlas.first().width();
+    const double texelsPerPixel = (sourceWidth / globeAtlasWidth) * degrees * pixel;
+    const int lastLevel = qMax(0, static_cast<int>(atlas.size()) - 1);
     const int level = qBound(0, static_cast<int>(std::floor(std::log2(texelsPerPixel / 1.4))), lastLevel);
-    const auto texture = textures_.value(level);
+    const auto texture = atlas.value(level);
+    const bool useDetail = !detail_.image.isNull()
+        && detailDensity / (degrees * pixel) > overviewWidth / globeAtlasWidth;
+    const double detailMargin = useDetail ? 5 * detail_.bounds.width() / detail_.image.width() : 0;
+    const auto detailInterior = detail_.bounds.adjusted(detailMargin, detailMargin, -detailMargin, -detailMargin);
+    const auto colorAt = [&](MapPoint point) {
+        if (!useDetail || !detail_.bounds.contains(point.x, point.y))
+            return sampleTexture(texture, point, worldBounds);
+        const auto close = sampleTexture(detail_.image, point, detail_.bounds);
+        if (detailInterior.contains(point.x, point.y))
+            return close;
+        // The overlap keeps coastlines continuous while the next detail image is drawn.
+        const double edge = std::min({point.x - detail_.bounds.left(), detail_.bounds.right() - point.x,
+                                      point.y - detail_.bounds.top(), detail_.bounds.bottom() - point.y});
+        const double weight = smoothRamp(0, detailMargin, edge);
+        const auto world = sampleTexture(texture, point, worldBounds);
+        const auto blend = [weight](int before, int after) { return qRound(before + weight * (after - before)); };
+        return qRgb(blend(qRed(world), qRed(close)), blend(qGreen(world), qGreen(close)), blend(qBlue(world), qBlue(close)));
+    };
     const double left = 0.5 * stepX + (area.left() - center.x()) / distance;
     const double top = 0.5 * stepY + (area.top() - center.y()) / distance;
     const double edge = 1 + 0.5 * pixel;
@@ -409,7 +541,8 @@ QImage MapGlobe::renderFrame(QSize size, const QRect& area, MapGlobeProjection v
             MapPoint geographic;
             if (!map_globe_unproject(view, disc, &geographic))
                 continue;
-            const auto albedo = sampleTexture(texture, map_reference_project(geographic.x, geographic.y));
+            const auto point = map_reference_project(geographic.x, geographic.y);
+            const auto albedo = colorAt(point);
             const double depth = std::sqrt(qMax(0.0, 1 - square));
             const double lightAngle = nx * sun.x + ny * sun.y + depth * sun.depth;
             const double daylight = smoothRamp(-twilight, twilight, lightAngle);
@@ -427,10 +560,19 @@ QImage MapGlobe::renderFrame(QSize size, const QRect& area, MapGlobeProjection v
     return image;
 }
 
-void MapGlobe::paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays, double contrast, bool blackHoleSun)
+void MapGlobe::paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays, double contrast,
+                    bool blackHoleSun, bool moving)
 {
     const auto center = midpoint();
     const double distance = radius();
+    if (detailViewCenter_ != center_ || detailViewSize_ != widget_.size() || detailViewRadius_ != distance
+        || detailPixelRatio_ != widget_.devicePixelRatioF()) {
+        detailViewCenter_ = center_;
+        detailViewSize_ = widget_.size();
+        detailViewRadius_ = distance;
+        detailPixelRatio_ = widget_.devicePixelRatioF();
+        detailDelay_.start();
+    }
     QRadialGradient sky(center, qMax(distance * 1.25, widget_.width() * 0.5));
     sky.setColorAt(0, QColor("#203951"));
     sky.setColorAt(1, QColor("#101a2c"));
@@ -452,7 +594,9 @@ void MapGlobe::paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays
         drawSun();
 
 #ifdef CONSTITUTION_GLOBE_OPENGL
-    if (gpu && gpu->render(painter, center, distance, view, sun, contrast, textures_)) {
+    const auto& atlas = textures_.isEmpty() ? basemap_ : textures_;
+    const bool useDetail = detailDensity * distance * detailPixelRatio_ / degrees > overviewWidth / globeAtlasWidth;
+    if (gpu && gpu->render(painter, center, distance, view, sun, contrast, atlas, useDetail ? &detail_ : nullptr)) {
         if (sun.depth >= 0)
             drawSun();
         return;
@@ -466,8 +610,9 @@ void MapGlobe::paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays
         .toAlignedRect().intersected(widget_.rect());
     if (area.isEmpty())
         return;
+    const double pixelBudget = moving || detailDelay_.isActive() ? movingPixelBudget : stillPixelBudget;
     const double sampleRatio = qMin(widget_.devicePixelRatioF(),
-        std::sqrt(framePixelBudget / (area.width() * double(area.height()))));
+        std::sqrt(pixelBudget / (area.width() * double(area.height()))));
     const QSize size = area.size() * sampleRatio;
     if (size.isEmpty())
         return;

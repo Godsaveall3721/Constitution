@@ -2,7 +2,6 @@
 
 #include <QMetaObject>
 #include <QPainter>
-#include <QPainterPathStroker>
 #include <QPolygonF>
 #include <QRunnable>
 #include <QThread>
@@ -223,27 +222,41 @@ static void paintGlobeBorders(QPainter& painter, const QPainterPath& outline, Ma
     if (!outsideSmallIslands) {
         paintAtlasPath(painter, smallIslands, style);
     } else if (!smallIslands.isEmpty()) {
-        QPainterPathStroker pen;
-        pen.setWidth(2 * style.stroke_width / painter.transform().m11());
-        pen.setJoinStyle(Qt::RoundJoin);
-        painter.fillPath(pen.createStroke(smallIslands).subtracted(smallIslands), QColor::fromRgba(style.stroke));
+        // Clip the inward half of the stroke during rasterization. Building
+        // and subtracting vector strokes for large archipelagos holds up the atlas.
+        const double padding = 2 / painter.transform().m11();
+        QPainterPath outside;
+        outside.addRect(smallIslands.boundingRect().adjusted(-padding, -padding, padding, padding));
+        outside.addPath(smallIslands);
+        painter.save();
+        painter.setClipPath(outside, Qt::IntersectClip);
+        style.stroke_width *= 2;
+        paintAtlasPath(painter, smallIslands, style);
+        painter.restore();
     }
 }
 
 void paintAtlasScene(QPainter& painter, const MapTileScene& scene, MapBounds viewport,
-                     const std::atomic_bool& obsolete, double strokeScale)
+                     const std::atomic_bool& obsolete, double strokeScale, bool landOnly)
 {
     struct Context {
         QPainter& painter;
         const MapTileScene& scene;
         const std::atomic_bool& obsolete;
         double strokeScale;
-    } context{painter, scene, obsolete, strokeScale};
+        bool landOnly;
+    } context{painter, scene, obsolete, strokeScale, landOnly};
     map_atlas_render(scene.features.constData(), static_cast<size_t>(scene.features.size()), viewport,
         [](size_t index, MapAtlasStyle style, void* data) {
             const auto& context = *static_cast<Context*>(data);
             if (context.obsolete.load(std::memory_order_relaxed))
                 return;
+            const auto role = context.scene.features.at(static_cast<int>(index)).role;
+            if (context.landOnly) {
+                if (!style.fill || role == MAP_ATLAS_AGGREGATE)
+                    return;
+                style = {0xfff4f2e9u, 0, 0, 0};
+            }
             auto path = context.scene.paths.at(static_cast<int>(index));
             auto exterior = context.scene.exteriors.at(static_cast<int>(index));
             // Detach so Qt's lazy raster path caches belong to this worker.
@@ -256,7 +269,6 @@ void paintAtlasScene(QPainter& painter, const MapTileScene& scene, MapBounds vie
             if (style.stroke_width > 0 && exterior)
                 detach(*exterior);
             style.stroke_width *= context.strokeScale;
-            const auto role = context.scene.features.at(static_cast<int>(index)).role;
             if (context.strokeScale > 1 && role == MAP_ATLAS_COUNTRY_LINES) {
                 style.stroke = 0xff637a86u;
                 paintGlobeBorders(context.painter, path, style, true);

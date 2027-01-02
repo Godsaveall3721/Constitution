@@ -9,6 +9,7 @@
 #include <QTimer>
 #include <QVector2D>
 #include <QVector3D>
+#include <QVector4D>
 
 #include <array>
 #include <cmath>
@@ -36,6 +37,9 @@ uniform vec3 sun;
 uniform float contrast;
 uniform sampler2D atlas;
 uniform bool hasAtlas;
+uniform sampler2D detailAtlas;
+uniform bool hasDetail;
+uniform vec4 detailBounds;
 uniform vec2 atlasScale;
 uniform float baseLod;
 uniform vec2 referenceBands[19];
@@ -58,9 +62,17 @@ void main()
     float band = abs(latitude) * 0.2;
     int index = min(int(band), 17);
     vec2 reference = mix(referenceBands[index], referenceBands[index + 1], band - float(index));
-    vec2 uv = 0.5 + vec2(longitude * reference.x, sign(latitude) * reference.y) * atlasScale;
-    float lod = baseLod + 1.2 * (1.0 - smoothstep(0.05, 0.65, depth));
+    vec2 point = vec2(longitude * reference.x, sign(latitude) * reference.y);
+    vec2 uv = 0.5 + point * atlasScale;
+    float lod = baseLod + 0.55 * (1.0 - smoothstep(0.05, 0.65, depth));
     vec3 surface = hasAtlas ? textureLod(atlas, uv, lod).rgb : vec3(114.0, 157.0, 188.0) / 255.0;
+    if (hasDetail) {
+        vec2 detailUv = (point - detailBounds.xy) / detailBounds.zw;
+        vec2 edge = min(detailUv, 1.0 - detailUv) * vec2(textureSize(detailAtlas, 0));
+        float detailWeight = smoothstep(0.0, 5.0, min(edge.x, edge.y));
+        if (detailWeight > 0.0)
+            surface = mix(surface, textureLod(detailAtlas, detailUv, 0.0).rgb, detailWeight);
+    }
 
     float incidence = dot(vec3(disc, depth), sun);
     float twilight = 0.52 - 0.30 * contrast;
@@ -163,12 +175,14 @@ void MapGlobeSurface::initializeGL()
     }
     shader->setUniformValueArray("referenceBands", samples.data(), int(samples.size()));
     shader->setUniformValue("atlas", 0);
+    shader->setUniformValue("detailAtlas", 1);
     shader->release();
 
     gl_ = context()->extraFunctions();
     gl_->glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximumTextureSize_);
     gl_->glGenVertexArrays(1, &vao_);
     gl_->glGenTextures(1, &texture_);
+    gl_->glGenTextures(1, &detailTexture_);
     program_ = std::move(shader);
     connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &MapGlobeSurface::release, Qt::DirectConnection);
 }
@@ -180,12 +194,13 @@ void MapGlobeSurface::release()
     makeCurrent();
     if (QOpenGLContext::currentContext() == context()) {
         gl_->glDeleteTextures(1, &texture_);
+        gl_->glDeleteTextures(1, &detailTexture_);
         gl_->glDeleteVertexArrays(1, &vao_);
     }
     program_.reset();
     gl_ = nullptr;
-    texture_ = vao_ = 0;
-    atlasKey_ = 0;
+    texture_ = detailTexture_ = vao_ = 0;
+    atlasKey_ = detailKey_ = 0;
     atlasSize_ = {};
     doneCurrent();
 }
@@ -208,13 +223,9 @@ void MapGlobeSurface::uploadAtlas(const QVector<QImage>& atlas)
         if (level.isNull() || qMax(level.width(), level.height()) > maximumTextureSize_)
             continue;
         if (atlasKey_ != level.cacheKey()) {
-            gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, level.width(), level.height(), 0,
-                              GL_RGBA, GL_UNSIGNED_BYTE, level.constBits());
+            uploadTexture(level);
             gl_->glGenerateMipmap(GL_TEXTURE_2D);
             gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             atlasKey_ = level.cacheKey();
         }
         atlasSize_ = level.size();
@@ -223,8 +234,19 @@ void MapGlobeSurface::uploadAtlas(const QVector<QImage>& atlas)
     atlasSize_ = {};
 }
 
+void MapGlobeSurface::uploadTexture(const QImage& image)
+{
+    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width(), image.height(), 0,
+                      GL_RGBA, GL_UNSIGNED_BYTE, image.constBits());
+    gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
 bool MapGlobeSurface::render(QPainter& painter, QPointF center, double radius, MapGlobeProjection view,
-                            MapGlobeDirection sun, double contrast, const QVector<QImage>& atlas)
+                            MapGlobeDirection sun, double contrast, const QVector<QImage>& atlas,
+                            const MapGlobeDetail* detail)
 {
     if (!program_ || size().isEmpty())
         return false;
@@ -237,6 +259,16 @@ bool MapGlobeSurface::render(QPainter& painter, QPointF center, double radius, M
     gl_->glActiveTexture(GL_TEXTURE0);
     gl_->glBindTexture(GL_TEXTURE_2D, texture_);
     uploadAtlas(atlas);
+    const bool hasDetail = detail && !detail->image.isNull()
+        && qMax(detail->image.width(), detail->image.height()) <= maximumTextureSize_;
+    if (hasDetail) {
+        gl_->glActiveTexture(GL_TEXTURE1);
+        gl_->glBindTexture(GL_TEXTURE_2D, detailTexture_);
+        if (detailKey_ != detail->image.cacheKey()) {
+            uploadTexture(detail->image);
+            detailKey_ = detail->image.cacheKey();
+        }
+    }
     program_->bind();
     program_->setUniformValue("pixelSize", pixelSize);
     program_->setUniformValue("framebufferHeight", float(pixels.height()));
@@ -246,10 +278,14 @@ bool MapGlobeSurface::render(QPainter& painter, QPointF center, double radius, M
     program_->setUniformValue("sun", QVector3D(sun.x, sun.y, sun.depth));
     program_->setUniformValue("contrast", float(contrast));
     program_->setUniformValue("hasAtlas", !atlasSize_.isEmpty());
+    program_->setUniformValue("hasDetail", hasDetail);
+    if (hasDetail) {
+        const auto bounds = detail->bounds;
+        program_->setUniformValue("detailBounds", QVector4D(bounds.x(), bounds.y(), bounds.width(), bounds.height()));
+    }
     if (!atlasSize_.isEmpty()) {
-        const float scale = atlasSize_.width() / 360.0f;
         const double texelsPerPixel = atlasSize_.width() * pixelSize.x() / (fullTurnRadians * radius);
-        program_->setUniformValue("atlasScale", QVector2D(1.0f / 360, scale / atlasSize_.height()));
+        program_->setUniformValue("atlasScale", QVector2D(1.0 / globeAtlasWidth, 1.0 / globeAtlasHeight));
         program_->setUniformValue("baseLod", float(qMax(0.0, std::log2(texelsPerPixel / 1.65) - 0.35)));
     }
     gl_->glEnable(GL_BLEND);
@@ -258,6 +294,10 @@ bool MapGlobeSurface::render(QPainter& painter, QPointF center, double radius, M
     gl_->glDrawArrays(GL_TRIANGLES, 0, 3);
     gl_->glBindVertexArray(0);
     program_->release();
+    if (hasDetail) {
+        gl_->glBindTexture(GL_TEXTURE_2D, 0);
+        gl_->glActiveTexture(GL_TEXTURE0);
+    }
     gl_->glBindTexture(GL_TEXTURE_2D, 0);
     gl_->glDisable(GL_BLEND);
     painter.endNativePainting();

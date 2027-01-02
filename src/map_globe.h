@@ -4,6 +4,7 @@
 
 #include <QImage>
 #include <QPointF>
+#include <QRectF>
 #include <QTimer>
 #include <QVector>
 
@@ -15,6 +16,14 @@ class QPainter;
 class QWidget;
 class MapGlobeSurface;
 struct MapTileScene;
+
+inline constexpr double globeAtlasWidth = 360;
+inline constexpr double globeAtlasHeight = 184;
+
+struct MapGlobeDetail {
+    QRectF bounds;
+    QImage image;
+};
 
 class MapGlobe {
 public:
@@ -38,21 +47,33 @@ public:
     std::optional<QPointF> project(MapPoint reference) const;
     std::optional<MapPoint> unproject(QPointF pixel) const;
     double radius() const;
-    void paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays, double contrast, bool blackHoleSun);
+    void paint(QPainter& painter, MapGlobeSurface* gpu, double elapsedDays, double contrast,
+               bool blackHoleSun, bool moving = false);
 
 private:
     struct TextureJob;
     QPointF midpoint() const;
     void cancelTexture();
+    void cancelDetail();
     void receiveTexture();
+    void updateDetail();
     QImage renderFrame(QSize size, const QRect& area, MapGlobeProjection view,
                        MapGlobeDirection sun, double contrast) const;
 
     QWidget& widget_;
     std::unique_ptr<QWidget> surface_;
     QTimer texturePoll_;
+    QTimer detailDelay_;
+    std::shared_ptr<const MapTileScene> scene_;
     std::shared_ptr<TextureJob> textureJob_;
+    std::shared_ptr<TextureJob> detailJob_;
+    QVector<QImage> basemap_;
     QVector<QImage> textures_;
+    MapGlobeDetail detail_;
+    QPointF detailViewCenter_;
+    QSize detailViewSize_;
+    double detailViewRadius_ = 0;
+    double detailPixelRatio_ = 0;
     QImage frame_;
     QPointF center_;
     double zoom_ = 1.0;
